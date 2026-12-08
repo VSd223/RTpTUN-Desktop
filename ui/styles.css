@@ -210,12 +210,18 @@ body {
 .power-circle {
   position: relative; width: 122px; height: 122px; border-radius: 50%;
   background: var(--surface); border: 2px solid var(--border); color: var(--muted);
-  display: flex; align-items: center; justify-content: center; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; cursor: pointer;
   transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.28s ease, color 0.28s ease, box-shadow 0.28s ease;
 }
 .power-circle:hover { transform: scale(1.04); }
 .power-circle:active { transform: scale(0.95); }
-.shield-svg { width: 42px; height: 42px; }
+.power-circle.cooldown { opacity: 0.72; cursor: wait; }
+.power-circle.cooldown:hover { transform: none; }
+.shield-svg { width: 34px; height: 34px; }
+.power-btn-label {
+  font-size: 11px; font-weight: 700; letter-spacing: 0.04em;
+  text-transform: uppercase; line-height: 1;
+}
 
 .power-circle.connecting {
   border-color: var(--amber); color: var(--amber);
@@ -626,3 +632,18 @@ input[type="range"]::-webkit-slider-thumb:hover {
 }
 .ctx-item:hover { background: var(--surface-2); }
 .ctx-item.danger { color: var(--red); }
+
+.err-banner {
+  background: rgba(248, 113, 113, 0.14);
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  color: #fca5a5;
+  border-radius: 10px;
+  padding: 10px 14px;
+  font-size: 12.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  animation: tabEnter 0.16s ease;
+}

@@ -1,6 +1,6 @@
 [package]
 name = "rtptun-desktop"
-version = "0.3.1"
+version = "0.3.2"
 description = "RTpTUN Desktop Client (Tauri + Go Core)"
 authors = ["RTpTUN"]
 edition = "2021"

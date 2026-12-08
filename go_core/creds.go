@@ -390,6 +390,7 @@ func getTokenChain(ctx context.Context, link string, streamID int, creds VKCrede
 		tlsclient.WithTimeoutSeconds(20),
 		tlsclient.WithClientProfile(profiles.Chrome_146),
 		tlsclient.WithCookieJar(jar),
+		tlsclient.WithDialer(newPhysicalDialer()),
 	)
 	if err != nil {
 		return "", "", nil, fmt.Errorf("failed to initialize tls_client: %w", err)
@@ -874,6 +875,14 @@ func goDNSLabel(arg string) string {
 		return "Яндекс DoH"
 	default:
 		return "Яндекс DNS"
+	}
+}
+
+func newPhysicalDialer() net.Dialer {
+	return net.Dialer{
+		Timeout:   15 * time.Second,
+		KeepAlive: 30 * time.Second,
+		Control:   physicalBindControl,
 	}
 }
 

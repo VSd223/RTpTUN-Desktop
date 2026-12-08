@@ -74,6 +74,8 @@ pub struct AppConfig {
     pub subscription: Option<SubscriptionInfo>,
     pub subscriptions: Vec<SubscriptionInfo>,
     pub connection_mode: String, // "wintun" | "socks"
+    pub tunnel_protocol: String, // "wg" | "raw"
+    pub raw_port: u16,
     pub vk_auth_mode: String,
     pub workers: u32,
     pub vk_hashes: String,
@@ -97,6 +99,8 @@ impl Default for AppConfig {
             subscription: None,
             subscriptions: Vec::new(),
             connection_mode: "wintun".into(),
+            tunnel_protocol: "raw".into(),
+            raw_port: 56003,
             vk_auth_mode: "teams".into(),
             workers: 18,
             vk_hashes: String::new(),
@@ -223,7 +227,12 @@ fn stop_core_inner(state: &AppState) {
                 let _ = stdin.write_all(b"STOP\n");
                 let _ = stdin.flush();
             }
-            std::thread::sleep(std::time::Duration::from_millis(300));
+            for _ in 0..12 {
+                if let Ok(Some(_)) = proc.child.try_wait() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
             let _ = proc.child.kill();
             let _ = proc.child.wait();
         }
@@ -547,12 +556,17 @@ fn start_tunnel(
         return Err("Заполните адрес сервера (IP:Порт) и пароль подключения".into());
     }
 
-    let is_wintun = config.connection_mode.eq_ignore_ascii_case("wintun");
+    let is_raw = config.tunnel_protocol.eq_ignore_ascii_case("raw");
+    let is_wintun = is_raw || config.connection_mode.eq_ignore_ascii_case("wintun");
     if is_wintun && !is_process_elevated() {
         return Err("Для режима TUN (весь трафик) запустите программу от имени Администратора".into());
     }
 
-    let peer_with_port = if peer.contains(':') {
+    let peer_with_port = if is_raw {
+        let host = peer.split(':').next().unwrap_or(peer).trim();
+        let rp = if config.raw_port == 0 { 56003 } else { config.raw_port };
+        format!("{host}:{rp}")
+    } else if peer.contains(':') {
         peer.to_string()
     } else {
         format!("{peer}:56000")
@@ -576,7 +590,13 @@ fn start_tunnel(
 
     let bin = find_core_binary()?;
     let socks_addr = format!("127.0.0.1:{}", config.socks_port);
-    let core_mode = if is_wintun { "wintun" } else { "socks" };
+    let core_mode = if is_raw {
+        "rawtun"
+    } else if is_wintun {
+        "wintun"
+    } else {
+        "socks"
+    };
 
     let mut cmd = Command::new(&bin);
     cmd.args([
@@ -653,7 +673,7 @@ fn start_tunnel(
     let proxy_arc = state.proxy_enabled_by_app.clone();
 
     let check_connected = |line: &str| {
-        line.contains("[TUN] Wintun поднят")
+        line.contains("[TUN] Wintun")
             || line.contains("SOCKS5")
             || line.contains("Userspace WireGuard up")
             || line.contains("DTLS handshake")

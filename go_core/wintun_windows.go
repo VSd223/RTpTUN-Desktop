@@ -32,10 +32,66 @@ var (
 	physicalIfIndex  atomic.Uint32
 )
 
+func isVirtualOrVPNInterfaceName(name string) bool {
+	lower := strings.ToLower(name)
+	for _, kw := range []string{
+		"rtptun", "wintun", "wireguard", "amnezia", "openvpn", "tap-windows",
+		"tap", "tun", "vpn", "radmin", "hamachi", "zerotier", "tailscale",
+		"warp", "cloudflare", "sing-box", "clash", "v2ray", "nekoray",
+		"outline", "proton", "mullvad", "nord", "kaspersky", "adguard",
+		"hyper-v", "vethernet", "vmware", "virtualbox", "loopback",
+	} {
+		if strings.Contains(lower, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+func interfaceHasIPv4(iface net.Interface) bool {
+	if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+		return false
+	}
+	addrs, err := iface.Addrs()
+	if err != nil {
+		return false
+	}
+	for _, a := range addrs {
+		ipNet, ok := a.(*net.IPNet)
+		if !ok || ipNet.IP == nil {
+			continue
+		}
+		ip4 := ipNet.IP.To4()
+		if ip4 != nil && !ip4.IsLoopback() && !ip4.IsLinkLocalUnicast() {
+			return true
+		}
+	}
+	return false
+}
+
 func initPhysicalInterfaceIndex() {
-	// 1.1.1.1 in network byte order
 	var idx uint32
 	r1, _, _ := procGetBestIface.Call(uintptr(0x01010101), uintptr(unsafe.Pointer(&idx)))
+	if r1 == 0 && idx != 0 {
+		if iface, err := net.InterfaceByIndex(int(idx)); err == nil && !isVirtualOrVPNInterfaceName(iface.Name) && interfaceHasIPv4(*iface) {
+			physicalIfIndex.Store(idx)
+			log.Printf("[TUN] Физический интерфейс по умолчанию: %s (ifIndex=%d)", iface.Name, idx)
+			return
+		} else if err == nil {
+			log.Printf("[TUN] GetBestInterface выбрал виртуальный/VPN интерфейс %q (ifIndex=%d), ищу физический адаптер...", iface.Name, idx)
+		}
+	}
+
+	ifaces, err := net.Interfaces()
+	if err == nil {
+		for _, iface := range ifaces {
+			if !isVirtualOrVPNInterfaceName(iface.Name) && interfaceHasIPv4(iface) {
+				physicalIfIndex.Store(uint32(iface.Index))
+				log.Printf("[TUN] Физический интерфейс (fallback): %s (ifIndex=%d)", iface.Name, iface.Index)
+				return
+			}
+		}
+	}
 	if r1 == 0 && idx != 0 {
 		physicalIfIndex.Store(idx)
 		log.Printf("[TUN] Физический интерфейс по умолчанию: ifIndex=%d", idx)
@@ -72,6 +128,48 @@ func runHiddenCmd(name string, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
+func setupWintunRoutes(ipStr, dnsStr string, mtu int) (string, error) {
+	if out, err := runHiddenCmd("netsh", "interface", "ip", "set", "address",
+		"name="+wintunAdapterName, "source=static", "addr="+ipStr, "mask=255.255.255.255"); err != nil {
+		return "", fmt.Errorf("netsh set address (%s): %w", out, err)
+	}
+	if dnsStr != "" {
+		_, _ = runHiddenCmd("netsh", "interface", "ip", "set", "dns",
+			"name="+wintunAdapterName, "source=static", "addr="+dnsStr, "register=none")
+	}
+	_, _ = runHiddenCmd("netsh", "interface", "ipv4", "set", "subinterface",
+		wintunAdapterName, "mtu="+strconv.Itoa(mtu), "store=active")
+
+	_, _ = runHiddenCmd("netsh", "interface", "ipv4", "set", "interface",
+		wintunAdapterName, "metric=5")
+
+	iface, err := net.InterfaceByName(wintunAdapterName)
+	if err != nil {
+		return "", fmt.Errorf("InterfaceByName(%s): %w", wintunAdapterName, err)
+	}
+	ifStr := strconv.Itoa(iface.Index)
+
+	// Очищаем возможные старые маршруты только нашего адаптера RTpTUN (не трогая чужие VPN)
+	cleanupWintunRoutes(ifStr)
+
+	if out, err := runHiddenCmd("route", "add", "0.0.0.0", "mask", "128.0.0.0", "0.0.0.0", "if", ifStr, "metric", "5"); err != nil {
+		return "", fmt.Errorf("route add 0/1 (%s): %w", out, err)
+	}
+	if out, err := runHiddenCmd("route", "add", "128.0.0.0", "mask", "128.0.0.0", "0.0.0.0", "if", ifStr, "metric", "5"); err != nil {
+		_, _ = runHiddenCmd("route", "delete", "0.0.0.0", "mask", "128.0.0.0", "if", ifStr)
+		return "", fmt.Errorf("route add 128/1 (%s): %w", out, err)
+	}
+	return ifStr, nil
+}
+
+func cleanupWintunRoutes(ifStr string) {
+	if ifStr == "" {
+		return
+	}
+	_, _ = runHiddenCmd("route", "delete", "0.0.0.0", "mask", "128.0.0.0", "if", ifStr)
+	_, _ = runHiddenCmd("route", "delete", "128.0.0.0", "mask", "128.0.0.0", "if", ifStr)
+}
+
 func runWintunVPN(ctx context.Context, conf string) error {
 	cfg, err := parseWgQuick(conf)
 	if err != nil {
@@ -97,43 +195,83 @@ func runWintunVPN(ctx context.Context, conf string) error {
 	}
 
 	ipStr := cfg.addresses[0].String()
-	if out, err := runHiddenCmd("netsh", "interface", "ip", "set", "address",
-		"name="+wintunAdapterName, "source=static", "addr="+ipStr, "mask=255.255.255.255"); err != nil {
-		dev.Close()
-		return fmt.Errorf("netsh set address (%s): %w", out, err)
-	}
-
+	dnsStr := ""
 	if len(cfg.dns) > 0 {
-		_, _ = runHiddenCmd("netsh", "interface", "ip", "set", "dns",
-			"name="+wintunAdapterName, "source=static", "addr="+cfg.dns[0].String(), "register=none")
+		dnsStr = cfg.dns[0].String()
 	}
-	_, _ = runHiddenCmd("netsh", "interface", "ipv4", "set", "subinterface",
-		wintunAdapterName, "mtu="+strconv.Itoa(cfg.mtu), "store=active")
-
-	iface, err := net.InterfaceByName(wintunAdapterName)
+	ifStr, err := setupWintunRoutes(ipStr, dnsStr, cfg.mtu)
 	if err != nil {
 		dev.Close()
-		return fmt.Errorf("InterfaceByName(%s): %w", wintunAdapterName, err)
-	}
-	ifStr := strconv.Itoa(iface.Index)
-
-	if out, err := runHiddenCmd("route", "add", "0.0.0.0", "mask", "128.0.0.0", "0.0.0.0", "if", ifStr, "metric", "5"); err != nil {
-		dev.Close()
-		return fmt.Errorf("route add 0/1 (%s): %w", out, err)
-	}
-	if out, err := runHiddenCmd("route", "add", "128.0.0.0", "mask", "128.0.0.0", "0.0.0.0", "if", ifStr, "metric", "5"); err != nil {
-		_, _ = runHiddenCmd("route", "delete", "0.0.0.0", "mask", "128.0.0.0", "if", ifStr)
-		dev.Close()
-		return fmt.Errorf("route add 128/1 (%s): %w", out, err)
+		return err
 	}
 
-	log.Printf("[TUN] Wintun поднят (IP=%s, MTU=%d, ifIndex=%d) — весь трафик направлен в туннель", ipStr, cfg.mtu, iface.Index)
+	log.Printf("[TUN] Wintun WG поднят (IP=%s, MTU=%d, ifIndex=%s) — весь трафик направлен в туннель", ipStr, cfg.mtu, ifStr)
 
 	<-ctx.Done()
 
-	_, _ = runHiddenCmd("route", "delete", "0.0.0.0", "mask", "128.0.0.0", "if", ifStr)
-	_, _ = runHiddenCmd("route", "delete", "128.0.0.0", "mask", "128.0.0.0", "if", ifStr)
+	cleanupWintunRoutes(ifStr)
 	dev.Close()
 	log.Println("[TUN] Wintun остановлен, маршруты очищены")
+	return nil
+}
+
+type wintunPacketWrapper struct {
+	dev tun.Device
+}
+
+func (w *wintunPacketWrapper) ReadPacket(buf []byte) (int, error) {
+	bufs := [][]byte{buf}
+	sizes := []int{0}
+	n, err := w.dev.Read(bufs, sizes, 0)
+	if err != nil {
+		return 0, err
+	}
+	if n == 0 {
+		return 0, nil
+	}
+	return sizes[0], nil
+}
+
+func (w *wintunPacketWrapper) WritePacket(pkt []byte) error {
+	_, err := w.dev.Write([][]byte{pkt}, 0)
+	return err
+}
+
+func runWintunRAW(ctx context.Context, disp *Dispatcher, ipStr, dnsCSV string, mtu int) error {
+	if mtu <= 0 {
+		mtu = 1360
+	}
+	cleanIP := strings.Split(strings.TrimSpace(ipStr), "/")[0]
+	dnsFirst := ""
+	for _, part := range strings.Split(dnsCSV, ",") {
+		p := strings.TrimSpace(part)
+		if p != "" && !strings.Contains(p, ":") {
+			dnsFirst = p
+			break
+		}
+	}
+	if dnsFirst == "" {
+		dnsFirst = "1.1.1.1"
+	}
+
+	tunDev, err := tun.CreateTUN(wintunAdapterName, mtu)
+	if err != nil {
+		return fmt.Errorf("CreateTUN RAW (нужны права Администратора и wintun.dll): %w", err)
+	}
+
+	ifStr, err := setupWintunRoutes(cleanIP, dnsFirst, mtu)
+	if err != nil {
+		_ = tunDev.Close()
+		return err
+	}
+
+	disp.AttachPacketTUN(&wintunPacketWrapper{dev: tunDev})
+	log.Printf("[TUN] Wintun RAW поднят (IP=%s, MTU=%d, ifIndex=%s) — весь трафик направлен в туннель без WireGuard", cleanIP, mtu, ifStr)
+
+	<-ctx.Done()
+
+	cleanupWintunRoutes(ifStr)
+	_ = tunDev.Close()
+	log.Println("[TUN] Wintun RAW остановлен, маршруты очищены")
 	return nil
 }

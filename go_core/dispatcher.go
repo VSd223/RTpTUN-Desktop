@@ -86,9 +86,15 @@ type WorkerSlot struct {
 	PrioCh chan []byte
 }
 
+type tunPacketDevice interface {
+	ReadPacket(buf []byte) (int, error)
+	WritePacket(pkt []byte) error
+}
+
 type Dispatcher struct {
 	localConn    net.PacketConn
 	tunFile      *os.File // не nil в -mode rawtun: сырые IP-пакеты вместо локального WG-loopback
+	tunPacketDev tunPacketDevice
 	ready        chan struct{}
 	clientAddr   atomic.Pointer[net.Addr]
 	mu           sync.Mutex
@@ -165,6 +171,11 @@ func (d *Dispatcher) AttachTUN(f *os.File) {
 	close(d.ready)
 }
 
+func (d *Dispatcher) AttachPacketTUN(dev tunPacketDevice) {
+	d.tunPacketDev = dev
+	close(d.ready)
+}
+
 func (d *Dispatcher) Shutdown() {
 	d.cancel()
 	d.wg.Wait()
@@ -231,7 +242,10 @@ func (d *Dispatcher) readLoop() {
 		var n int
 		var addr net.Addr
 		var err error
-		if d.tunFile != nil {
+		isTun := d.tunFile != nil || d.tunPacketDev != nil
+		if d.tunPacketDev != nil {
+			n, err = d.tunPacketDev.ReadPacket(buf)
+		} else if d.tunFile != nil {
 			n, err = d.tunFile.Read(buf)
 		} else {
 			n, addr, err = d.localConn.ReadFrom(buf)
@@ -242,8 +256,8 @@ func (d *Dispatcher) readLoop() {
 			}
 			if atomic.CompareAndSwapUint32(&d.firstReadErr, 0, 1) {
 				src := "localConn"
-				if d.tunFile != nil {
-					src = "tunFile"
+				if isTun {
+					src = "tun"
 				}
 				rawDiagf("readLoop: первая ошибка чтения из %s: %v", src, err)
 			}
@@ -251,12 +265,12 @@ func (d *Dispatcher) readLoop() {
 			continue
 		}
 
-		if d.tunFile == nil {
+		if !isTun {
 			d.clientAddr.Store(&addr)
 		}
 		d.stats.TotalBytesUp.Add(int64(n))
 
-		if d.tunFile != nil {
+		if isTun {
 			c := atomic.AddUint64(&d.tunReadCount, 1)
 			if c%200 == 0 {
 				rawDiagf("readLoop: прочитано из TUN=%d отправлено=%d дропнуто=%d",
@@ -265,7 +279,7 @@ func (d *Dispatcher) readLoop() {
 		}
 
 		if atomic.CompareAndSwapUint32(&d.firstPktUp, 0, 1) {
-			if d.tunFile != nil {
+			if isTun {
 				log.Printf("[ДИСП] [ДЕБАГ] Получен ПЕРВЫЙ пакет от TUN (%d байт)", n)
 			} else {
 				log.Printf("[ДИСП] [ДЕБАГ] Получен ПЕРВЫЙ пакет от локального WireGuard (%d байт) с адреса %s", n, addr.String())
@@ -423,17 +437,23 @@ func (d *Dispatcher) writeLoop() {
 		case <-d.ctx.Done():
 			return
 		case pkt := <-d.ReturnCh:
-			if d.tunFile != nil {
+			if d.tunPacketDev != nil || d.tunFile != nil {
 				if atomic.CompareAndSwapUint32(&d.firstPktDown, 0, 1) {
 					log.Printf("[ДИСП] [ДЕБАГ] Отправляем ПЕРВЫЙ пакет обратно в TUN (%d байт)", len(pkt))
 				}
-				if _, err := d.tunFile.Write(pkt); err != nil {
+				var werr error
+				if d.tunPacketDev != nil {
+					werr = d.tunPacketDev.WritePacket(pkt)
+				} else {
+					_, werr = d.tunFile.Write(pkt)
+				}
+				if werr != nil {
 					if d.ctx.Err() != nil {
 						putPktBuf(pkt)
 						return
 					}
 					if atomic.CompareAndSwapUint32(&d.firstWriteErr, 0, 1) {
-						rawDiagf("writeLoop: первая ошибка записи в tunFile: %v", err)
+						rawDiagf("writeLoop: первая ошибка записи в TUN: %v", werr)
 					}
 				}
 				d.stats.TotalBytesDown.Add(int64(len(pkt)))

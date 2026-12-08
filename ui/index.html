@@ -56,7 +56,7 @@
           <span class="dot"></span>
           <span id="sidebarStatusText">Отключено</span>
         </div>
-        <div class="version-label">v0.3.1 • Windows</div>
+        <div class="version-label">v0.3.2 • Windows</div>
       </div>
     </aside>
 
@@ -66,7 +66,8 @@
       <section class="tab active" id="tab-connect">
         <div class="top-mode-bar">
           <div class="mode-pills" id="connModeGroup">
-            <button class="mode-pill" data-conn="wintun">TUN</button>
+            <button class="mode-pill" data-conn="wintun-wg">TUN · WG</button>
+            <button class="mode-pill" data-conn="wintun-raw">TUN · RAW</button>
             <button class="mode-pill" data-conn="socks">Системный прокси</button>
           </div>
           <span class="admin-chip" id="adminBadge">Обычный</span>
@@ -75,6 +76,9 @@
         <div id="tunAdminBanner" class="warn-banner hidden">
           <span>Для режима TUN (весь трафик) требуются права Администратора.</span>
           <button id="elevateBtn" class="accent-btn small-btn">Перезапустить от Админа</button>
+        </div>
+        <div id="connectErrorBanner" class="err-banner hidden">
+          <span id="connectErrorText">Ошибка подключения</span>
         </div>
 
         <div id="socksOptionsRow" class="socks-bar hidden">
@@ -114,6 +118,7 @@
               <svg class="shield-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
                 <path d="M12 2.5L4.5 5.5v6.2c0 4.9 3.2 9.4 7.5 10.8 4.3-1.4 7.5-5.9 7.5-10.8V5.5L12 2.5z"/>
               </svg>
+              <span id="powerBtnLabel" class="power-btn-label">Выключено</span>
             </button>
           </div>
 
@@ -290,6 +295,10 @@
               <input type="number" id="socksPortInput" min="1024" max="65535" value="1080" />
             </div>
             <div class="field-block">
+              <label for="rawPortInput">Порт сервера для RAW-режима</label>
+              <input type="number" id="rawPortInput" min="1" max="65535" value="56003" />
+            </div>
+            <div class="field-block">
               <label>Транспорт до TURN-relay</label>
               <div class="segmented-mini full-seg" id="turnTransportGroup">
                 <button class="seg-mini" data-val="tcp">TCP</button>
@@ -320,7 +329,7 @@
           <div class="card-title">Обновление приложения</div>
           <div class="section-head">
             <div>
-              <div style="font-size:13px;font-weight:600;" id="updateStatusText">Версия: v0.3.1</div>
+              <div style="font-size:13px;font-weight:600;" id="updateStatusText">Версия: v0.3.2</div>
               <div class="hint" id="updateNotesText">Проверка обновлений через GitHub Releases</div>
             </div>
             <div class="row-actions">

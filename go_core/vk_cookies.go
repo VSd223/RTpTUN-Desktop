@@ -381,6 +381,7 @@ func newVkCookiesHTTPClient() (tlsclient.HttpClient, error) {
 		tlsclient.WithTimeoutSeconds(20),
 		tlsclient.WithClientProfile(profiles.Chrome_146),
 		tlsclient.WithNotFollowRedirects(),
+		tlsclient.WithDialer(newPhysicalDialer()),
 	)
 }
 

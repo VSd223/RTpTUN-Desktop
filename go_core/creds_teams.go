@@ -132,7 +132,7 @@ func newTeamsPost() (teamsPost, error) {
 	client, err := tlsclient.NewHttpClient(tlsclient.NewNoopLogger(),
 		tlsclient.WithTimeoutSeconds(20),
 		tlsclient.WithClientProfile(profiles.Chrome_146),
-		tlsclient.WithCookieJar(tlsclient.NewCookieJar()),
+		tlsclient.WithCookieJar(tlsclient.NewCookieJar()), tlsclient.WithDialer(newPhysicalDialer()),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("VK Teams: create tls client: %w", err)

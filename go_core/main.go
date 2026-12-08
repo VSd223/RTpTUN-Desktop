@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -194,7 +195,7 @@ func main() {
 	if activeConnMode != "socks" && activeConnMode != "rawtun" && activeConnMode != "wintun" {
 		activeConnMode = "vpn"
 	}
-	if activeConnMode == "wintun" {
+	if activeConnMode == "wintun" || activeConnMode == "rawtun" {
 		initPhysicalInterfaceIndex()
 	}
 	if activeConnMode == "socks" && *socksAuth {
@@ -471,7 +472,11 @@ func main() {
 				fmt.Println("╚══════════════════════════════════════╝")
 
 				if *tunFdSock == "" {
-					log.Println("[RAW] Ошибка: -tun-fd-sock не указан")
+					mtuVal, _ := strconv.Atoi(strings.TrimSpace(mtuStr))
+					if err := runWintunRAW(ctx, disp, ip, dnsCSV, mtuVal); err != nil {
+						log.Printf("[RAW] Ошибка Wintun RAW: %v", err)
+						cancel()
+					}
 					return
 				}
 

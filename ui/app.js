@@ -154,7 +154,14 @@ function applyThemeAndPalette() {
   $("detailedLogsToggle").checked = !!config.detailed_logs;
 }
 
-function setPipeStep(id, state, sub) {
+const PIPE_RANK = { "": 0, active: 1, ok: 2, err: 2 };
+const pipeRankState = { "pipe-vk": 0, "pipe-turn": 0, "pipe-dtls": 0, "pipe-tun": 0 };
+
+function setPipeStep(id, state, sub, force = false) {
+  const rank = PIPE_RANK[state] ?? 0;
+  const prev = pipeRankState[id] ?? 0;
+  if (!force && (rank < prev || (prev === 2 && state === "err"))) return;
+  pipeRankState[id] = rank;
   const el = $(id);
   const subEl = $(`${id}-sub`);
   if (!el || !subEl) return;
@@ -163,10 +170,47 @@ function setPipeStep(id, state, sub) {
 }
 
 function resetPipeline() {
-  setPipeStep("pipe-vk", "", "Ожидание");
-  setPipeStep("pipe-turn", "", "Ожидание");
-  setPipeStep("pipe-dtls", "", "Ожидание");
-  setPipeStep("pipe-tun", "", "Отключено");
+  setPipeStep("pipe-vk", "", "Ожидание", true);
+  setPipeStep("pipe-turn", "", "Ожидание", true);
+  setPipeStep("pipe-dtls", "", "Ожидание", true);
+  setPipeStep("pipe-tun", "", "Отключено", true);
+}
+
+let authErrorCountdownTimer = null;
+
+function clearAuthErrorBanner() {
+  if (authErrorCountdownTimer) {
+    clearInterval(authErrorCountdownTimer);
+    authErrorCountdownTimer = null;
+  }
+  const banner = $("connectErrorBanner");
+  if (banner) banner.classList.add("hidden");
+}
+
+function triggerPasswordErrorDisconnect(reasonText) {
+  if (authErrorCountdownTimer || tunnelState === "disconnected") return;
+  let sec = 5;
+  const banner = $("connectErrorBanner");
+  const textEl = $("connectErrorText");
+  const updateMsg = () => {
+    textEl.textContent = `${reasonText} — отключение через ${sec} сек...`;
+  };
+  updateMsg();
+  banner.classList.remove("hidden");
+  showToast(reasonText, true);
+
+  authErrorCountdownTimer = setInterval(async () => {
+    sec -= 1;
+    if (sec <= 0) {
+      clearAuthErrorBanner();
+      if (tunnelState !== "disconnected") {
+        const st = await invoke("stop_tunnel");
+        updateStatusUI(st.state, st.is_admin);
+      }
+    } else {
+      updateMsg();
+    }
+  }, 1000);
 }
 
 function updatePipelineFromLine(line) {
@@ -184,14 +228,41 @@ function updatePipelineFromLine(line) {
     setPipeStep("pipe-turn", "ok", "Relay активен");
     setPipeStep("pipe-dtls", "active", "Handshake...");
   }
-  if (line.includes("[DTLS] Соединение установлено")) {
-    setPipeStep("pipe-dtls", "ok", "Шифрование OK");
+  if (
+    line.includes("[DTLS] Соединение установлено") ||
+    line.includes("[ПРЯМОЙ] Без DTLS") ||
+    line.includes("[READY] Туннель готов к работе")
+  ) {
+    setPipeStep("pipe-dtls", "ok", line.includes("[ПРЯМОЙ]") ? "AEAD OK" : "DTLS OK");
   }
-  if (line.includes("[TUN] Wintun поднят") || line.includes("SOCKS5") || line.includes("Userspace WireGuard up")) {
+  if (
+    line.includes("[TUN] Wintun") ||
+    line.includes("SOCKS5") ||
+    line.includes("Userspace WireGuard up")
+  ) {
     setPipeStep("pipe-tun", "ok", "Активен");
   }
-  if (line.includes("486") || line.includes("Ошибка Wintun")) {
+  if (
+    line.includes("error 486") ||
+    line.includes("Квота 486") ||
+    line.includes("Квота relay") ||
+    line.includes("Ошибка Wintun")
+  ) {
     setPipeStep("pipe-turn", "err", "Квота / Ошибка");
+  }
+
+  const lower = line.toLowerCase();
+  if (
+    tunnelState !== "connected" &&
+    (lower.includes("fatal_auth") ||
+      lower.includes("неверный пароль") ||
+      lower.includes("пароль отключ") ||
+      lower.includes("ошибка wrap/rtp") ||
+      lower.includes("проверьте пароль") ||
+      lower.includes("не ответил на wrap"))
+  ) {
+    setPipeStep("pipe-dtls", "err", "Неверный пароль");
+    triggerPasswordErrorDisconnect("Ошибка: пароль подключения неверный");
   }
 }
 
@@ -327,6 +398,15 @@ function appendLog(line) {
   scheduleLogsRender();
 }
 
+let connectTimeoutTimer = null;
+
+function clearConnectTimeout() {
+  if (connectTimeoutTimer) {
+    clearTimeout(connectTimeoutTimer);
+    connectTimeoutTimer = null;
+  }
+}
+
 function updateStatusUI(state, adminFlag) {
   tunnelState = state;
   if (typeof adminFlag === "boolean") isAdmin = adminFlag;
@@ -334,21 +414,36 @@ function updateStatusUI(state, adminFlag) {
   const pill = $("sidebarStatus");
   const pillText = $("sidebarStatusText");
   const btn = $("powerBtn");
+  const btnLabel = $("powerBtnLabel");
   const wrap = btn.parentElement;
 
   pill.className = `status-pill ${state}`;
   btn.className = `power-circle ${state}`;
+  if (getCooldownRemainingSec() > 0) btn.classList.add("cooldown");
   wrap.classList.toggle("is-connected", state === "connected");
   $("activeServerCheck").classList.toggle("hidden", state !== "connected");
 
   if (state === "connected") {
+    clearConnectTimeout();
+    clearAuthErrorBanner();
     pillText.textContent = "Подключено";
+    if (btnLabel) btnLabel.textContent = "Включено";
     startTimer();
   } else if (state === "connecting") {
     pillText.textContent = "Подключение...";
+    if (btnLabel) btnLabel.textContent = "Включение...";
     setPipeStep("pipe-vk", "active", "Старт...");
+    clearConnectTimeout();
+    connectTimeoutTimer = setTimeout(() => {
+      if (tunnelState === "connecting") {
+        setPipeStep("pipe-dtls", "err", "Таймаут / Пароль");
+        triggerPasswordErrorDisconnect("Ошибка: пароль неверный или сервер не отвечает");
+      }
+    }, 15000);
   } else {
+    clearConnectTimeout();
     pillText.textContent = "Отключено";
+    if (btnLabel) btnLabel.textContent = "Выключено";
     stopTimer();
     resetPipeline();
   }
@@ -366,12 +461,14 @@ function updateStatusUI(state, adminFlag) {
 
 function renderConnMode() {
   if (!config) return;
-  const isWintun = config.connection_mode !== "socks";
+  const isSocks = config.connection_mode === "socks";
+  const isRaw = !isSocks && config.tunnel_protocol === "raw";
+  const activeKey = isSocks ? "socks" : isRaw ? "wintun-raw" : "wintun-wg";
   document.querySelectorAll("#connModeGroup .mode-pill").forEach((b) => {
-    b.classList.toggle("active", b.dataset.conn === (isWintun ? "wintun" : "socks"));
+    b.classList.toggle("active", b.dataset.conn === activeKey);
   });
-  $("tunAdminBanner").classList.toggle("hidden", !isWintun || isAdmin);
-  $("socksOptionsRow").classList.toggle("hidden", isWintun);
+  $("tunAdminBanner").classList.toggle("hidden", isSocks || isAdmin);
+  $("socksOptionsRow").classList.toggle("hidden", !isSocks);
 }
 
 function renderWorkers() {
@@ -437,6 +534,105 @@ document.addEventListener("click", (e) => {
   }
 });
 
+const TUNNEL_COOLDOWN_MS = 3000;
+let tunnelCooldownUntil = 0;
+let tunnelCooldownTimer = null;
+let isTunnelSwitching = false;
+
+function getCooldownRemainingSec() {
+  const left = tunnelCooldownUntil - Date.now();
+  return left > 0 ? Math.ceil(left / 1000) : 0;
+}
+
+function startTunnelCooldown(reasonPrefix = "Подождите") {
+  tunnelCooldownUntil = Date.now() + TUNNEL_COOLDOWN_MS;
+  if (tunnelCooldownTimer) clearInterval(tunnelCooldownTimer);
+  const btn = $("powerBtn");
+  const btnLabel = $("powerBtnLabel");
+  const tick = () => {
+    const sec = getCooldownRemainingSec();
+    if (sec <= 0) {
+      clearInterval(tunnelCooldownTimer);
+      tunnelCooldownTimer = null;
+      btn.classList.remove("cooldown");
+      btn.disabled = false;
+      if (!isTunnelSwitching) {
+        $("sidebarStatusText").textContent =
+          tunnelState === "connected"
+            ? "Подключено"
+            : tunnelState === "connecting"
+            ? "Подключение..."
+            : "Отключено";
+        if (btnLabel) {
+          btnLabel.textContent =
+            tunnelState === "connected"
+              ? "Включено"
+              : tunnelState === "connecting"
+              ? "Включение..."
+              : "Выключено";
+        }
+      }
+      return;
+    }
+    btn.classList.add("cooldown");
+    btn.disabled = true;
+    if (btnLabel) {
+      btnLabel.textContent = isTunnelSwitching ? `Смена (${sec}с)` : `Пауза (${sec}с)`;
+    }
+    if (isTunnelSwitching) {
+      $("sidebarStatusText").textContent = `${reasonPrefix} (${sec}с)...`;
+    }
+  };
+  tick();
+  tunnelCooldownTimer = setInterval(tick, 250);
+}
+
+async function startTunnelFresh() {
+  clearAuthErrorBanner();
+  logBuffer = [];
+  lastUpMB = 0;
+  lastDownMB = 0;
+  resetPipeline();
+  renderLogsView();
+  await persistConfig();
+  const st = await invoke("start_tunnel", { config });
+  updateStatusUI(st.state, st.is_admin);
+}
+
+async function selectProfile(p) {
+  if (isTunnelSwitching) {
+    showToast("Переключение уже выполняется...", false);
+    return;
+  }
+  const wasDifferent = config.active_profile_id !== p.id;
+  config.active_profile_id = p.id;
+  if (p.vk_auth_mode) config.vk_auth_mode = p.vk_auth_mode;
+  if (p.workers) config.workers = p.workers;
+  await persistConfig();
+  renderAll();
+
+  if (wasDifferent && tunnelState !== "disconnected") {
+    isTunnelSwitching = true;
+    try {
+      clearAuthErrorBanner();
+      showToast(`Переключение на ${p.name || "сервер"}...`);
+      const st = await invoke("stop_tunnel");
+      updateStatusUI(st.state, st.is_admin);
+      startTunnelCooldown("Переключение");
+      await new Promise((r) => setTimeout(r, TUNNEL_COOLDOWN_MS));
+      if (config.active_profile_id === p.id && tunnelState === "disconnected") {
+        startTunnelCooldown();
+        await startTunnelFresh();
+      }
+    } catch (err) {
+      appendLog(`[ОШИБКА] ${err}`);
+      showToast(String(err), true);
+    } finally {
+      isTunnelSwitching = false;
+    }
+  }
+}
+
 let manualGroupCollapsed = false;
 
 function buildServerRow(p) {
@@ -467,11 +663,7 @@ function buildServerRow(p) {
 
   row.onclick = (e) => {
     if (e.target.closest(".dots-btn")) return;
-    config.active_profile_id = p.id;
-    if (p.vk_auth_mode) config.vk_auth_mode = p.vk_auth_mode;
-    if (p.workers) config.workers = p.workers;
-    persistConfig();
-    renderAll();
+    selectProfile(p);
   };
   const menuBtn = row.querySelector(".menu-btn");
   menuBtn.onclick = (e) => {
@@ -479,13 +671,7 @@ function buildServerRow(p) {
     openCtxMenu(menuBtn, [
       {
         label: "Выбрать сервер",
-        action: () => {
-          config.active_profile_id = p.id;
-          if (p.vk_auth_mode) config.vk_auth_mode = p.vk_auth_mode;
-          if (p.workers) config.workers = p.workers;
-          persistConfig();
-          renderAll();
-        },
+        action: () => selectProfile(p),
       },
       {
         label: p.is_read_only ? "Хеши и cookies" : "Редактировать",
@@ -759,6 +945,7 @@ function renderAll() {
   $("vkCookiesInput").value = config.vk_cookies || "";
   $("systemProxyToggle").checked = !!config.system_proxy;
   $("socksPortInput").value = config.socks_port || 1080;
+  $("rawPortInput").value = config.raw_port || 56003;
   $("socksPortLabel").textContent = `127.0.0.1:${config.socks_port || 1080}`;
 
   const tr = config.turn_transport || "tcp";
@@ -811,7 +998,17 @@ async function init() {
 
   document.querySelectorAll("#connModeGroup .mode-pill").forEach((btn) => {
     btn.onclick = () => {
-      config.connection_mode = btn.dataset.conn;
+      const val = btn.dataset.conn;
+      if (val === "socks") {
+        config.connection_mode = "socks";
+        config.tunnel_protocol = "wg";
+      } else if (val === "wintun-raw") {
+        config.connection_mode = "wintun";
+        config.tunnel_protocol = "raw";
+      } else {
+        config.connection_mode = "wintun";
+        config.tunnel_protocol = "wg";
+      }
       renderConnMode();
       persistConfig();
     };
@@ -910,6 +1107,10 @@ async function init() {
     $("socksPortLabel").textContent = `127.0.0.1:${config.socks_port}`;
     persistConfig();
   };
+  $("rawPortInput").onchange = (e) => {
+    config.raw_port = Math.max(1, Math.min(65535, Number(e.target.value) || 56003));
+    persistConfig();
+  };
   document.querySelectorAll("#turnTransportGroup .seg-mini").forEach((b) => {
     b.onclick = () => {
       config.turn_transport = b.dataset.val;
@@ -933,16 +1134,23 @@ async function init() {
   });
 
   $("powerBtn").onclick = async () => {
+    if (isTunnelSwitching) return;
+    const leftSec = getCooldownRemainingSec();
+    if (leftSec > 0) {
+      showToast(`Подождите ${leftSec} сек.`, false);
+      return;
+    }
     if (tunnelState === "disconnected") {
+      startTunnelCooldown();
       try {
-        await persistConfig();
-        const st = await invoke("start_tunnel", { config });
-        updateStatusUI(st.state, st.is_admin);
+        await startTunnelFresh();
       } catch (err) {
         appendLog(`[ОШИБКА] ${err}`);
         showToast(String(err), true);
       }
     } else {
+      startTunnelCooldown();
+      clearAuthErrorBanner();
       const st = await invoke("stop_tunnel");
       updateStatusUI(st.state, st.is_admin);
     }
