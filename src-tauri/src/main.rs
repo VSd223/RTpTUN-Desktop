@@ -32,6 +32,7 @@ pub struct Profile {
     pub vk_cookies: String,
     pub is_read_only: bool,
     pub country_code: String,
+    pub group_id: String,
 }
 
 impl Default for Profile {
@@ -47,8 +48,22 @@ impl Default for Profile {
             vk_cookies: String::new(),
             is_read_only: false,
             country_code: String::new(),
+            group_id: String::new(),
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct SubscriptionInfo {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub traffic_used_mb: f64,
+    pub traffic_limit_mb: f64,
+    pub updated_at: String,
+    pub source_url: String,
+    pub collapsed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -56,6 +71,8 @@ impl Default for Profile {
 pub struct AppConfig {
     pub profiles: Vec<Profile>,
     pub active_profile_id: String,
+    pub subscription: Option<SubscriptionInfo>,
+    pub subscriptions: Vec<SubscriptionInfo>,
     pub connection_mode: String, // "wintun" | "socks"
     pub vk_auth_mode: String,
     pub workers: u32,
@@ -77,6 +94,8 @@ impl Default for AppConfig {
         Self {
             profiles: Vec::new(),
             active_profile_id: String::new(),
+            subscription: None,
+            subscriptions: Vec::new(),
             connection_mode: "wintun".into(),
             vk_auth_mode: "teams".into(),
             workers: 18,
@@ -119,6 +138,13 @@ fn config_path() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
     base.join("RTpTUN-Desktop").join("config.json")
+}
+
+fn log_file_path() -> PathBuf {
+    let base = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    base.join("RTpTUN-Desktop").join("rtptun.log")
 }
 
 #[cfg(target_os = "windows")]
@@ -231,6 +257,20 @@ fn load_config() -> Result<AppConfig, String> {
             .map(|p| p.id.clone())
             .unwrap_or_default();
     }
+    // Миграция старой одиночной подписки в массив subscriptions
+    if let Some(mut old_sub) = cfg.subscription.take() {
+        if old_sub.id.is_empty() {
+            old_sub.id = "sub-legacy".into();
+        }
+        for p in &mut cfg.profiles {
+            if p.is_read_only && p.group_id.is_empty() {
+                p.group_id = old_sub.id.clone();
+            }
+        }
+        if !cfg.subscriptions.iter().any(|s| s.id == old_sub.id) {
+            cfg.subscriptions.push(old_sub);
+        }
+    }
     Ok(cfg)
 }
 
@@ -246,30 +286,52 @@ fn save_config(config: AppConfig) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn import_configs(input: String) -> Result<Vec<Profile>, String> {
-    importer::import_from_input(&input)
+async fn import_configs(input: String) -> Result<importer::ImportResult, String> {
+    tauri::async_runtime::spawn_blocking(move || importer::import_from_input(&input))
+        .await
+        .map_err(|e| format!("task error: {e}"))?
 }
 
 #[tauri::command]
-fn read_clipboard() -> Result<String, String> {
-    #[cfg(target_os = "windows")]
-    {
-        let out = Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-WindowStyle",
-                "Hidden",
-                "-Command",
-                "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-Clipboard -Raw",
-            ])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-            .map_err(|e| format!("clipboard: {e}"))?;
-        if out.status.success() {
-            return Ok(String::from_utf8_lossy(&out.stdout).to_string());
+async fn read_clipboard() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "windows")]
+        {
+            let out = Command::new("powershell")
+                .args([
+                    "-NoProfile",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-Command",
+                    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-Clipboard -Raw",
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map_err(|e| format!("clipboard: {e}"))?;
+            if out.status.success() {
+                return Ok(String::from_utf8_lossy(&out.stdout).to_string());
+            }
         }
+        Ok(String::new())
+    })
+    .await
+    .map_err(|e| format!("task error: {e}"))?
+}
+
+#[tauri::command]
+fn open_logs_dir() -> Result<String, String> {
+    let path = log_file_path();
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+        #[cfg(target_os = "windows")]
+        {
+            let _ = Command::new("explorer")
+                .arg(parent)
+                .spawn();
+        }
+        return Ok(path.to_string_lossy().to_string());
     }
-    Ok(String::new())
+    Err("Путь к логам не найден".into())
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -292,58 +354,62 @@ fn parse_semver_tuple(v: &str) -> (u32, u32, u32) {
 }
 
 #[tauri::command]
-fn check_for_updates() -> Result<UpdateInfo, String> {
-    let current = env!("CARGO_PKG_VERSION").to_string();
-    let url = "https://api.github.com/repos/VSd223/RTpTUN-Desktop/releases/latest";
-    let mut cmd = Command::new("curl.exe");
-    cmd.args(["-fsSL", "-H", "User-Agent: RTpTUN-Desktop", "--max-time", "8", url]);
-    #[cfg(target_os = "windows")]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    let out = cmd.output().map_err(|e| format!("curl: {e}"))?;
-    if !out.status.success() {
-        return Ok(UpdateInfo {
-            current_version: current.clone(),
-            latest_version: current,
-            has_update: false,
-            download_url: String::new(),
-            notes: "Релизы пока не найдены".into(),
-        });
-    }
-    let val: serde_json::Value = serde_json::from_slice(&out.stdout)
-        .map_err(|e| format!("Ошибка разбора ответа GitHub: {e}"))?;
-    let tag = val
-        .get("tag_name")
-        .and_then(|v| v.as_str())
-        .unwrap_or(&current)
-        .trim_start_matches('v')
-        .to_string();
-    let notes = val
-        .get("body")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .chars()
-        .take(300)
-        .collect::<String>();
+async fn check_for_updates() -> Result<UpdateInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let current = env!("CARGO_PKG_VERSION").to_string();
+        let url = "https://api.github.com/repos/VSd223/RTpTUN-Desktop/releases/latest";
+        let mut cmd = Command::new("curl.exe");
+        cmd.args(["-fsSL", "-H", "User-Agent: RTpTUN-Desktop", "--max-time", "8", url]);
+        #[cfg(target_os = "windows")]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        let out = cmd.output().map_err(|e| format!("curl: {e}"))?;
+        if !out.status.success() {
+            return Ok(UpdateInfo {
+                current_version: current.clone(),
+                latest_version: current,
+                has_update: false,
+                download_url: String::new(),
+                notes: "Релизы пока не найдены".into(),
+            });
+        }
+        let val: serde_json::Value = serde_json::from_slice(&out.stdout)
+            .map_err(|e| format!("Ошибка разбора ответа GitHub: {e}"))?;
+        let tag = val
+            .get("tag_name")
+            .and_then(|v| v.as_str())
+            .unwrap_or(&current)
+            .trim_start_matches('v')
+            .to_string();
+        let notes = val
+            .get("body")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .chars()
+            .take(300)
+            .collect::<String>();
 
-    let mut download_url = String::new();
-    if let Some(assets) = val.get("assets").and_then(|a| a.as_array()) {
-        for a in assets {
-            let name = a.get("name").and_then(|n| n.as_str()).unwrap_or("");
-            let dl = a.get("browser_download_url").and_then(|u| u.as_str()).unwrap_or("");
-            if name.ends_with("-setup.exe") || (name.ends_with(".exe") && download_url.is_empty()) {
-                download_url = dl.to_string();
+        let mut download_url = String::new();
+        if let Some(assets) = val.get("assets").and_then(|a| a.as_array()) {
+            for a in assets {
+                let name = a.get("name").and_then(|n| n.as_str()).unwrap_or("");
+                let dl = a.get("browser_download_url").and_then(|u| u.as_str()).unwrap_or("");
+                if name.ends_with("-setup.exe") || (name.ends_with(".exe") && download_url.is_empty()) {
+                    download_url = dl.to_string();
+                }
             }
         }
-    }
 
-    let has_update = parse_semver_tuple(&tag) > parse_semver_tuple(&current);
-    Ok(UpdateInfo {
-        current_version: current,
-        latest_version: tag,
-        has_update,
-        download_url,
-        notes,
+        let has_update = parse_semver_tuple(&tag) > parse_semver_tuple(&current);
+        Ok(UpdateInfo {
+            current_version: current,
+            latest_version: tag,
+            has_update,
+            download_url,
+            notes,
+        })
     })
+    .await
+    .map_err(|e| format!("task error: {e}"))?
 }
 
 #[tauri::command]
@@ -381,7 +447,7 @@ fn download_and_run_update(
 }
 
 #[tauri::command]
-fn resolve_geoip(state: State<AppState>, peer: String) -> Result<String, String> {
+async fn resolve_geoip(state: State<'_, AppState>, peer: String) -> Result<String, String> {
     let host = peer
         .trim()
         .split(':')
@@ -397,26 +463,32 @@ fn resolve_geoip(state: State<AppState>, peer: String) -> Result<String, String>
             return Ok(code.clone());
         }
     }
-    let url = format!("http://ip-api.com/json/{host}?fields=countryCode");
-    let mut cmd = Command::new("curl.exe");
-    cmd.args(["-fsSL", "--max-time", "4", &url]);
-    #[cfg(target_os = "windows")]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    let out = cmd.output().map_err(|e| format!("curl: {e}"))?;
-    if out.status.success() {
-        if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&out.stdout) {
-            if let Some(code) = v.get("countryCode").and_then(|c| c.as_str()) {
-                let cc = code.trim().to_uppercase();
-                if cc.len() == 2 {
-                    if let Ok(mut cache) = state.geoip_cache.lock() {
-                        cache.insert(host, cc.clone());
+    let cache_arc = state.geoip_cache.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let url = format!("http://ip-api.com/json/{host}?fields=countryCode");
+        let mut cmd = Command::new("curl.exe");
+        cmd.args(["-fsSL", "--max-time", "4", &url]);
+        #[cfg(target_os = "windows")]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        if let Ok(out) = cmd.output() {
+            if out.status.success() {
+                if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&out.stdout) {
+                    if let Some(code) = v.get("countryCode").and_then(|c| c.as_str()) {
+                        let cc = code.trim().to_uppercase();
+                        if cc.len() == 2 {
+                            if let Ok(mut cache) = cache_arc.lock() {
+                                cache.insert(host, cc.clone());
+                            }
+                            return Ok(cc);
+                        }
                     }
-                    return Ok(cc);
                 }
             }
         }
-    }
-    Ok("RT".into())
+        Ok("RT".into())
+    })
+    .await
+    .map_err(|e| format!("task error: {e}"))?
 }
 
 #[tauri::command]
@@ -587,12 +659,26 @@ fn start_tunnel(
             || line.contains("DTLS handshake")
     };
 
+    let log_arc = {
+        let lp = log_file_path();
+        if let Some(parent) = lp.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        Arc::new(Mutex::new(fs::File::create(&lp).ok()))
+    };
+
     if let Some(out) = stdout {
         let app_clone = app.clone();
         let st_clone = status_arc.clone();
+        let lf_clone = log_arc.clone();
         std::thread::spawn(move || {
             let reader = BufReader::new(out);
             for line in reader.lines().map_while(Result::ok) {
+                if let Ok(mut f_guard) = lf_clone.lock() {
+                    if let Some(ref mut f) = *f_guard {
+                        let _ = writeln!(f, "{line}");
+                    }
+                }
                 if check_connected(&line) {
                     if let Ok(mut st) = st_clone.lock() {
                         if *st != "connected" {
@@ -609,9 +695,15 @@ fn start_tunnel(
     if let Some(err) = stderr {
         let app_clone = app.clone();
         let st_clone = status_arc.clone();
+        let lf_clone = log_arc;
         std::thread::spawn(move || {
             let reader = BufReader::new(err);
             for line in reader.lines().map_while(Result::ok) {
+                if let Ok(mut f_guard) = lf_clone.lock() {
+                    if let Some(ref mut f) = *f_guard {
+                        let _ = writeln!(f, "{line}");
+                    }
+                }
                 if check_connected(&line) {
                     if let Ok(mut st) = st_clone.lock() {
                         if *st != "connected" {
@@ -710,6 +802,7 @@ fn main() {
             save_config,
             import_configs,
             read_clipboard,
+            open_logs_dir,
             resolve_geoip,
             check_for_updates,
             download_and_run_update,

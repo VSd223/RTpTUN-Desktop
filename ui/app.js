@@ -15,8 +15,9 @@ let logBuffer = [];
 const $ = (id) => document.getElementById(id);
 
 const SVG_LOCK = `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>`;
-const SVG_EDIT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`;
-const SVG_DEL = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
+const SVG_DOTS = `<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>`;
+const SVG_REFRESH = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>`;
+const SVG_CHEVRON = `<svg class="mini-ico muted chevron-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>`;
 const SVG_GLOBE = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18z"/></svg>`;
 
 function flagSvg(code) {
@@ -86,20 +87,48 @@ function formatBytesPerSec(bps) {
 }
 
 const geoPending = new Set();
+const geoQueue = [];
+let geoRunning = false;
+let persistTimer = null;
+
+function schedulePersistConfig() {
+  if (persistTimer) clearTimeout(persistTimer);
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    persistConfig();
+  }, 300);
+}
+
+async function processGeoQueue() {
+  if (geoRunning) return;
+  geoRunning = true;
+  while (geoQueue.length > 0) {
+    const p = geoQueue.shift();
+    if (!p || !p.peer || p.country_code) continue;
+    try {
+      const cc = await invoke("resolve_geoip", { peer: p.peer });
+      if (cc && cc !== "RT") {
+        p.country_code = cc;
+        schedulePersistConfig();
+        document.querySelectorAll(`[data-prof-flag="${p.id}"]`).forEach((el) => {
+          el.innerHTML = flagSvg(cc);
+          el.title = cc;
+        });
+        if (config?.active_profile_id === p.id) {
+          $("activeServerFlag").innerHTML = flagSvg(cc);
+        }
+      }
+    } catch {}
+    geoPending.delete(p.id);
+  }
+  geoRunning = false;
+}
 
 function ensureGeoIp(p) {
   if (!p || !p.peer || p.country_code || geoPending.has(p.id)) return;
   geoPending.add(p.id);
-  invoke("resolve_geoip", { peer: p.peer })
-    .then((cc) => {
-      if (cc && cc !== "RT") {
-        p.country_code = cc;
-        persistConfig();
-        renderProfiles();
-      }
-    })
-    .catch(() => {})
-    .finally(() => geoPending.delete(p.id));
+  geoQueue.push(p);
+  processGeoQueue();
 }
 
 function getProfileCountryCode(p) {
@@ -266,6 +295,17 @@ function renderLogsView() {
   view.scrollTop = view.scrollHeight;
 }
 
+let logsRenderScheduled = false;
+
+function scheduleLogsRender() {
+  if (logsRenderScheduled) return;
+  logsRenderScheduled = true;
+  requestAnimationFrame(() => {
+    logsRenderScheduled = false;
+    renderLogsView();
+  });
+}
+
 function appendLog(line) {
   const m = line.match(/↓([\d.]+)\s*МБ\s*\/\s*↑([\d.]+)\s*МБ/);
   if (m && tunnelState === "connected") {
@@ -284,7 +324,7 @@ function appendLog(line) {
   if (logBuffer.length > 800) {
     logBuffer = logBuffer.slice(-600);
   }
-  renderLogsView();
+  scheduleLogsRender();
 }
 
 function updateStatusUI(state, adminFlag) {
@@ -363,6 +403,42 @@ function renderAuthMode() {
   renderWorkers();
 }
 
+function closeCtxMenu() {
+  $("ctxMenu").classList.add("hidden");
+}
+
+function openCtxMenu(anchorEl, items) {
+  const menu = $("ctxMenu");
+  menu.innerHTML = "";
+  items.forEach((item) => {
+    const btn = document.createElement("button");
+    btn.className = `ctx-item${item.danger ? " danger" : ""}`;
+    btn.textContent = item.label;
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      closeCtxMenu();
+      item.action();
+    };
+    menu.appendChild(btn);
+  });
+  menu.classList.remove("hidden");
+  const rect = anchorEl.getBoundingClientRect();
+  const mw = menu.offsetWidth || 180;
+  const mh = menu.offsetHeight || 120;
+  const left = Math.min(window.innerWidth - mw - 12, Math.max(12, rect.right - mw));
+  const top = Math.min(window.innerHeight - mh - 12, rect.bottom + 6);
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+}
+
+document.addEventListener("click", (e) => {
+  if (!e.target.closest("#ctxMenu") && !e.target.closest(".dots-btn")) {
+    closeCtxMenu();
+  }
+});
+
+let manualGroupCollapsed = false;
+
 function buildServerRow(p) {
   const isActive = p.id === config.active_profile_id;
   const row = document.createElement("div");
@@ -373,7 +449,7 @@ function buildServerRow(p) {
 
   row.innerHTML = `
     <div class="server-left">
-      <span class="flag-box" title="${code}">${flagSvg(code)}</span>
+      <span class="flag-box" data-prof-flag="${p.id}" title="${code}">${flagSvg(code)}</span>
       <div class="server-info">
         <div class="server-title">${p.name || "Без названия"}</div>
         <div class="server-tags">
@@ -385,8 +461,7 @@ function buildServerRow(p) {
     </div>
     <div class="server-right">
       ${isActive ? `<span class="status-tag">Выбран</span>` : ""}
-      <button class="dots-btn edit-btn" title="Изменить">${SVG_EDIT}</button>
-      <button class="dots-btn del-btn" title="Удалить">${SVG_DEL}</button>
+      <button class="dots-btn menu-btn" title="Действия">${SVG_DOTS}</button>
     </div>
   `;
 
@@ -398,16 +473,173 @@ function buildServerRow(p) {
     persistConfig();
     renderAll();
   };
-  row.querySelector(".edit-btn").onclick = () => openProfileModal(p);
-  row.querySelector(".del-btn").onclick = () => {
-    config.profiles = config.profiles.filter((x) => x.id !== p.id);
-    if (config.active_profile_id === p.id) {
-      config.active_profile_id = config.profiles[0]?.id || "";
-    }
-    persistConfig();
-    renderAll();
+  const menuBtn = row.querySelector(".menu-btn");
+  menuBtn.onclick = (e) => {
+    e.stopPropagation();
+    openCtxMenu(menuBtn, [
+      {
+        label: "Выбрать сервер",
+        action: () => {
+          config.active_profile_id = p.id;
+          if (p.vk_auth_mode) config.vk_auth_mode = p.vk_auth_mode;
+          if (p.workers) config.workers = p.workers;
+          persistConfig();
+          renderAll();
+        },
+      },
+      {
+        label: p.is_read_only ? "Хеши и cookies" : "Редактировать",
+        action: () => openProfileModal(p),
+      },
+      {
+        label: "Удалить сервер",
+        danger: true,
+        action: () => {
+          config.profiles = config.profiles.filter((x) => x.id !== p.id);
+          if (config.active_profile_id === p.id) {
+            config.active_profile_id = config.profiles[0]?.id || "";
+          }
+          persistConfig();
+          renderAll();
+        },
+      },
+    ]);
   };
   return row;
+}
+
+function formatTrafficMb(mb) {
+  if (!mb || mb <= 0) return "0 MB";
+  if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`;
+  return `${mb.toFixed(1)} MB`;
+}
+
+function buildGroupCard(sub, list) {
+  const isSub = !!sub;
+  const collapsed = isSub ? !!sub.collapsed : manualGroupCollapsed;
+  const card = document.createElement("div");
+  card.className = `group-card${collapsed ? " is-collapsed" : ""}`;
+
+  const header = document.createElement("div");
+  header.className = "group-header clickable";
+
+  const titleRow = document.createElement("div");
+  titleRow.className = "group-title-row";
+  titleRow.innerHTML = SVG_CHEVRON;
+
+  const nameSpan = document.createElement("span");
+  nameSpan.className = "group-name";
+  nameSpan.textContent = isSub ? (sub.name || "ПОДПИСКА").toUpperCase() : "ОТДЕЛЬНЫЕ СЕРВЕРЫ";
+  titleRow.appendChild(nameSpan);
+
+  if (isSub) {
+    const metaParts = [];
+    if (sub.traffic_used_mb > 0 || sub.traffic_limit_mb > 0) {
+      const used = formatTrafficMb(sub.traffic_used_mb);
+      const lim = sub.traffic_limit_mb > 0 ? formatTrafficMb(sub.traffic_limit_mb) : "∞";
+      metaParts.push(`${used} / ${lim}`);
+    }
+    if (sub.updated_at) metaParts.push(sub.updated_at);
+    if (metaParts.length > 0) {
+      const metaSpan = document.createElement("span");
+      metaSpan.className = "sub-info-text";
+      metaSpan.textContent = `• ${metaParts.join(" • ")}`;
+      titleRow.appendChild(metaSpan);
+    }
+  }
+
+  const groupMeta = document.createElement("div");
+  groupMeta.className = "group-meta";
+
+  if (isSub && sub.source_url) {
+    const refBtn = document.createElement("button");
+    refBtn.className = "dots-btn";
+    refBtn.title = "Обновить подписку";
+    refBtn.innerHTML = SVG_REFRESH;
+    refBtn.onclick = async (e) => {
+      e.stopPropagation();
+      showToast(`Обновление «${sub.name || "подписки"}»...`);
+      await runImport(sub.source_url, sub.id);
+    };
+    groupMeta.appendChild(refBtn);
+  }
+
+  const badge = document.createElement("span");
+  badge.className = "count-badge";
+  badge.textContent = String(list.length);
+  groupMeta.appendChild(badge);
+
+  if (isSub) {
+    const subMenuBtn = document.createElement("button");
+    subMenuBtn.className = "dots-btn";
+    subMenuBtn.title = "Управление подпиской";
+    subMenuBtn.innerHTML = SVG_DOTS;
+    subMenuBtn.onclick = (e) => {
+      e.stopPropagation();
+      const items = [];
+      if (sub.source_url) {
+        items.push({
+          label: "Обновить подписку",
+          action: async () => {
+            showToast(`Обновление «${sub.name || "подписки"}»...`);
+            await runImport(sub.source_url, sub.id);
+          },
+        });
+        items.push({
+          label: "Копировать ссылку",
+          action: () => {
+            navigator.clipboard.writeText(sub.source_url);
+            showToast("Ссылка подписки скопирована");
+          },
+        });
+      }
+      items.push({
+        label: "Удалить подписку",
+        danger: true,
+        action: () => {
+          config.subscriptions = (config.subscriptions || []).filter((s) => s.id !== sub.id);
+          config.profiles = config.profiles.filter((p) => p.group_id !== sub.id);
+          if (!config.profiles.some((p) => p.id === config.active_profile_id)) {
+            config.active_profile_id = config.profiles[0]?.id || "";
+          }
+          persistConfig();
+          renderAll();
+          showToast(`Подписка «${sub.name}» удалена`);
+        },
+      });
+      openCtxMenu(subMenuBtn, items);
+    };
+    groupMeta.appendChild(subMenuBtn);
+  }
+
+  header.appendChild(titleRow);
+  header.appendChild(groupMeta);
+  header.onclick = (e) => {
+    if (e.target.closest(".dots-btn")) return;
+    if (isSub) {
+      sub.collapsed = !sub.collapsed;
+      persistConfig();
+    } else {
+      manualGroupCollapsed = !manualGroupCollapsed;
+    }
+    renderProfiles();
+  };
+  card.appendChild(header);
+
+  if (!collapsed) {
+    if (isSub && sub.description) {
+      const desc = document.createElement("div");
+      desc.className = "sub-desc";
+      desc.textContent = sub.description;
+      card.appendChild(desc);
+    }
+    const listEl = document.createElement("div");
+    listEl.className = "servers-list";
+    list.forEach((p) => listEl.appendChild(buildServerRow(p)));
+    card.appendChild(listEl);
+  }
+
+  return card;
 }
 
 function renderProfiles() {
@@ -416,24 +648,31 @@ function renderProfiles() {
   $("activeServerFlag").innerHTML = flagSvg(activeCode);
   $("activeServerName").textContent = active ? active.name : "Сервер не выбран";
 
-  $("homeCountBadge").textContent = config.profiles.length;
-  $("profilesCountBadge").textContent = config.profiles.length;
+  const containers = [$("homeGroupsContainer"), $("profilesGroupsContainer")];
+  containers.forEach((c) => {
+    if (c) c.innerHTML = "";
+  });
 
-  const homeList = $("homeServersList");
-  const fullList = $("profilesList");
-  homeList.innerHTML = "";
-  fullList.innerHTML = "";
-
-  if (config.profiles.length === 0) {
-    const empty = `<div class="empty-state">Список серверов пуст.<br/>Нажмите <b>«Добавить»</b> или <b>«Вставить»</b>, чтобы импортировать конфиг.</div>`;
-    homeList.innerHTML = empty;
-    fullList.innerHTML = empty;
+  if (config.profiles.length === 0 && (!config.subscriptions || config.subscriptions.length === 0)) {
+    const empty = `<div class="group-card"><div class="empty-state">Список серверов пуст.<br/>Нажмите <b>«Добавить»</b> или <b>«Вставить»</b>, чтобы импортировать конфиг или подписку.</div></div>`;
+    containers.forEach((c) => {
+      if (c) c.innerHTML = empty;
+    });
     return;
   }
 
-  config.profiles.forEach((p) => {
-    homeList.appendChild(buildServerRow(p));
-    fullList.appendChild(buildServerRow(p));
+  const subs = config.subscriptions || [];
+  const manualProfiles = config.profiles.filter((p) => !p.group_id || !subs.some((s) => s.id === p.group_id));
+
+  containers.forEach((container) => {
+    if (!container) return;
+    subs.forEach((sub) => {
+      const subProfiles = config.profiles.filter((p) => p.group_id === sub.id);
+      container.appendChild(buildGroupCard(sub, subProfiles));
+    });
+    if (manualProfiles.length > 0) {
+      container.appendChild(buildGroupCard(null, manualProfiles));
+    }
   });
 }
 
@@ -456,13 +695,38 @@ function openProfileModal(profile = null) {
   $("profileModal").classList.remove("hidden");
 }
 
-async function runImport(rawText) {
+async function runImport(rawText, targetSubId = null) {
   try {
-    const imported = await invoke("import_configs", { input: rawText });
+    const res = await invoke("import_configs", { input: rawText });
+    const imported = res.profiles || [];
+    if (imported.length === 0) {
+      showToast("В конфиге нет профилей", true);
+      return 0;
+    }
+    if (!Array.isArray(config.subscriptions)) config.subscriptions = [];
+    if (res.subscription) {
+      const sub = res.subscription;
+      const existingIdx = targetSubId
+        ? config.subscriptions.findIndex((s) => s.id === targetSubId)
+        : config.subscriptions.findIndex((s) => s.source_url && s.source_url === sub.source_url);
+
+      if (existingIdx >= 0) {
+        const keepId = config.subscriptions[existingIdx].id;
+        sub.id = keepId;
+        sub.collapsed = config.subscriptions[existingIdx].collapsed;
+        config.subscriptions[existingIdx] = sub;
+        config.profiles = config.profiles.filter((p) => p.group_id !== keepId);
+        imported.forEach((p) => (p.group_id = keepId));
+      } else {
+        config.subscriptions.push(sub);
+      }
+    }
     imported.forEach((p) => config.profiles.push(p));
-    config.active_profile_id = imported[0].id;
-    if (imported[0].vk_auth_mode) config.vk_auth_mode = imported[0].vk_auth_mode;
-    if (imported[0].workers) config.workers = imported[0].workers;
+    if (!config.active_profile_id || !config.profiles.some((p) => p.id === config.active_profile_id)) {
+      config.active_profile_id = imported[0].id;
+      if (imported[0].vk_auth_mode) config.vk_auth_mode = imported[0].vk_auth_mode;
+      if (imported[0].workers) config.workers = imported[0].workers;
+    }
     await persistConfig();
     renderAll();
     appendLog(`[ИМПОРТ] Добавлено серверов: ${imported.length}`);
@@ -740,6 +1004,7 @@ async function init() {
           workers: config.workers,
           is_read_only: false,
           country_code: "",
+          group_id: "",
         });
         config.active_profile_id = id;
       }
@@ -764,6 +1029,14 @@ async function init() {
     if (count > 0) $("importModal").classList.add("hidden");
   };
 
+  $("openLogsDirBtn").onclick = async () => {
+    try {
+      const p = await invoke("open_logs_dir");
+      showToast(`Лог: ${p}`);
+    } catch (e) {
+      showToast(String(e), true);
+    }
+  };
   $("copyLogsBtn").onclick = () => {
     navigator.clipboard.writeText(logBuffer.join("\n"));
     showToast("Логи скопированы");
