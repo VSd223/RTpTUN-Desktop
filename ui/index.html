@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RTpTUN</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- SIDEBAR -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-badge">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="M12 2L4 5.5v6c0 5 3.4 9.5 8 10.7 4.6-1.2 8-5.7 8-10.7v-6L12 2z"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-name">RTpTUN</div>
+          <div class="brand-sub">Desktop Client</div>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-btn active" data-tab="connect">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3z"/>
+          </svg>
+          <span>Главная</span>
+        </button>
+        <button class="nav-btn" data-tab="profiles">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/>
+            <line x1="6" y1="6.5" x2="6.01" y2="6.5"/><line x1="6" y1="17.5" x2="6.01" y2="17.5"/>
+          </svg>
+          <span>Серверы</span>
+        </button>
+        <button class="nav-btn" data-tab="logs">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>
+          </svg>
+          <span>Логи</span>
+        </button>
+        <button class="nav-btn" data-tab="settings">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+          <span>Настройки</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="status-pill" id="sidebarStatus">
+          <span class="dot"></span>
+          <span id="sidebarStatusText">Отключено</span>
+        </div>
+        <div class="version-label">v0.3.0 • Windows</div>
+      </div>
+    </aside>
+
+    <!-- MAIN CONTENT -->
+    <main class="content">
+      <!-- TAB: ГЛАВНАЯ -->
+      <section class="tab active" id="tab-connect">
+        <div class="top-mode-bar">
+          <div class="mode-pills" id="connModeGroup">
+            <button class="mode-pill" data-conn="wintun">TUN</button>
+            <button class="mode-pill" data-conn="socks">Системный прокси</button>
+          </div>
+          <span class="admin-chip" id="adminBadge">Обычный</span>
+        </div>
+
+        <div id="tunAdminBanner" class="warn-banner hidden">
+          <span>Для режима TUN (весь трафик) требуются права Администратора.</span>
+          <button id="elevateBtn" class="accent-btn small-btn">Перезапустить от Админа</button>
+        </div>
+
+        <div id="socksOptionsRow" class="socks-bar hidden">
+          <label class="switch-row">
+            <input type="checkbox" class="switch-input" id="systemProxyToggle" />
+            <span class="switch-track"></span>
+            <span>Авто-прокси Windows (<span id="socksPortLabel">127.0.0.1:1080</span>)</span>
+          </label>
+        </div>
+
+        <!-- HERO POWER SECTION -->
+        <div class="hero-stage">
+          <div class="stats-row">
+            <div class="stat-item">
+              <svg class="mini-ico accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>
+              </svg>
+              <span id="statUp">0 B/s</span>
+            </div>
+            <div class="stat-item">
+              <svg class="mini-ico muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
+              </svg>
+              <span id="statTimer">00:00</span>
+            </div>
+            <div class="stat-item">
+              <svg class="mini-ico accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/>
+              </svg>
+              <span id="statDown">0 B/s</span>
+            </div>
+          </div>
+
+          <div class="power-wrap">
+            <div class="power-halo" id="powerHalo"></div>
+            <button id="powerBtn" class="power-circle disconnected" title="Подключить / Отключить">
+              <svg class="shield-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M12 2.5L4.5 5.5v6.2c0 4.9 3.2 9.4 7.5 10.8 4.3-1.4 7.5-5.9 7.5-10.8V5.5L12 2.5z"/>
+              </svg>
+            </button>
+          </div>
+
+          <div class="active-server-line" id="activeServerLabel">
+            <span class="flag-box" id="activeServerFlag"></span>
+            <span id="activeServerName">Сервер не выбран</span>
+            <svg class="mini-ico accent hidden" id="activeServerCheck" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6">
+              <polyline points="20 6 9 17 4 12"/>
+            </svg>
+          </div>
+        </div>
+
+        <!-- ACTION BUTTONS -->
+        <div class="action-row">
+          <button id="homeAddBtn" class="action-btn primary-soft">
+            <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            <span>Добавить</span>
+          </button>
+          <button id="homePasteBtn" class="action-btn secondary-soft">
+            <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            <span>Вставить</span>
+          </button>
+          <button id="homeLinkBtn" class="action-btn icon-only" title="Импорт по ссылке или из файла">
+            <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+          </button>
+        </div>
+
+        <!-- QUICK VK TUNING -->
+        <div class="tuning-strip">
+          <div class="tuning-left">
+            <div class="segmented-mini" id="authModeGroup">
+              <button class="seg-mini" data-mode="teams">VK Teams</button>
+              <button class="seg-mini" data-mode="anonymous">Анонимно</button>
+              <button class="seg-mini" data-mode="cookies">Cookies VK</button>
+            </div>
+            <span class="hint-inline" id="authModeHint">Без хешей и капчи</span>
+          </div>
+          <div class="tuning-right">
+            <span class="workers-pill" id="workersBadge">18 потоков</span>
+            <input type="range" id="workersSlider" min="9" max="54" step="9" value="18" />
+          </div>
+        </div>
+
+        <div id="cookiesBlock" class="inline-extra hidden">
+          <div class="inline-extra-head">
+            <label>Cookies VK (только для звонков)</label>
+            <input type="file" id="cookiesFileInput" accept=".txt" class="hidden" />
+            <button type="button" id="loadCookiesTxtBtn" class="action-btn secondary-soft small-btn">
+              <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+              <span>Загрузить .txt</span>
+            </button>
+          </div>
+          <textarea id="vkCookiesInput" rows="2" placeholder="remixsid=... или загрузите .txt файл"></textarea>
+        </div>
+
+        <!-- HOME SERVER LIST -->
+        <div class="group-card">
+          <div class="group-header">
+            <div class="group-title-row">
+              <svg class="mini-ico muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+              <span class="group-name">СЕРВЕРЫ</span>
+            </div>
+            <div class="group-meta">
+              <span class="count-badge" id="homeCountBadge">0</span>
+            </div>
+          </div>
+          <div id="homeServersList" class="servers-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB: СЕРВЕРЫ -->
+      <section class="tab" id="tab-profiles">
+        <div class="section-head">
+          <h2>Серверы и подписки</h2>
+          <div class="row-actions">
+            <button id="pasteImportBtn" class="action-btn secondary-soft">
+              <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              <span>Вставить</span>
+            </button>
+            <button id="linkImportBtn" class="action-btn secondary-soft">
+              <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+              <span>Ссылка / Файл</span>
+            </button>
+            <button id="addProfileBtn" class="action-btn primary-soft">
+              <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              <span>Добавить</span>
+            </button>
+          </div>
+        </div>
+        <div class="group-card">
+          <div class="group-header">
+            <div class="group-title-row">
+              <span class="group-name">ВСЕ ПРОФИЛИ</span>
+            </div>
+            <div class="group-meta">
+              <span class="count-badge" id="profilesCountBadge">0</span>
+            </div>
+          </div>
+          <div id="profilesList" class="servers-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB: ЛОГИ -->
+      <section class="tab" id="tab-logs">
+        <div class="section-head">
+          <h2>Мониторинг и логи</h2>
+          <div class="row-actions">
+            <label class="switch-chip">
+              <input type="checkbox" class="switch-input" id="detailedLogsToggle" />
+              <span class="switch-track"></span>
+              <span>Подробные</span>
+            </label>
+            <button id="copyLogsBtn" class="action-btn secondary-soft">Копировать</button>
+            <button id="clearLogsBtn" class="action-btn secondary-soft">Очистить</button>
+          </div>
+        </div>
+
+        <div class="pipeline-card">
+          <div class="pipe-step" id="pipe-vk">
+            <span class="pipe-dot"></span>
+            <div>
+              <div class="pipe-title">1. VK</div>
+              <div class="pipe-sub" id="pipe-vk-sub">Ожидание</div>
+            </div>
+          </div>
+          <svg class="pipe-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+          <div class="pipe-step" id="pipe-turn">
+            <span class="pipe-dot"></span>
+            <div>
+              <div class="pipe-title">2. TURN</div>
+              <div class="pipe-sub" id="pipe-turn-sub">Ожидание</div>
+            </div>
+          </div>
+          <svg class="pipe-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+          <div class="pipe-step" id="pipe-dtls">
+            <span class="pipe-dot"></span>
+            <div>
+              <div class="pipe-title">3. DTLS</div>
+              <div class="pipe-sub" id="pipe-dtls-sub">Ожидание</div>
+            </div>
+          </div>
+          <svg class="pipe-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+          <div class="pipe-step" id="pipe-tun">
+            <span class="pipe-dot"></span>
+            <div>
+              <div class="pipe-title">4. Туннель</div>
+              <div class="pipe-sub" id="pipe-tun-sub">Отключено</div>
+            </div>
+          </div>
+        </div>
+
+        <div id="logsView" class="logs-view"></div>
+      </section>
+
+      <!-- TAB: НАСТРОЙКИ -->
+      <section class="tab" id="tab-settings">
+        <h2>Настройки и кастомизация</h2>
+
+        <div class="card">
+          <div class="card-title">Внешний вид и тема</div>
+          <div class="custom-grid">
+            <div class="field-block">
+              <label>Тема оформления</label>
+              <div class="segmented-mini" id="themeModeGroup">
+                <button class="seg-mini" data-theme="dark">Тёмная</button>
+                <button class="seg-mini" data-theme="amoled">AMOLED</button>
+                <button class="seg-mini" data-theme="light">Светлая</button>
+              </div>
+            </div>
+            <div class="field-block">
+              <label>Цветовая палитра</label>
+              <div class="palette-row" id="paletteGroup">
+                <button class="swatch" data-palette="indigo" style="--sw:#6366f1" title="Индиго (RTpTUN)"></button>
+                <button class="swatch" data-palette="lime" style="--sw:#a3e635" title="Лайм"></button>
+                <button class="swatch" data-palette="emerald" style="--sw:#10b981" title="Изумруд"></button>
+                <button class="swatch" data-palette="violet" style="--sw:#a855f7" title="Аметист"></button>
+                <button class="swatch" data-palette="rose" style="--sw:#f43f5e" title="Рубин"></button>
+                <button class="swatch" data-palette="cyan" style="--sw:#06b6d4" title="Океан"></button>
+              </div>
+            </div>
+          </div>
+          <label class="switch-row" style="margin-top:8px;">
+            <input type="checkbox" class="switch-input" id="animationsToggle" />
+            <span class="switch-track"></span>
+            <span>Плавные анимации и переходы</span>
+          </label>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Транспорт и сеть</div>
+          <div class="form-grid">
+            <div class="field-block">
+              <label for="socksPortInput">Локальный SOCKS5 порт</label>
+              <input type="number" id="socksPortInput" min="1024" max="65535" value="1080" />
+            </div>
+            <div class="field-block">
+              <label>Транспорт до TURN-relay</label>
+              <div class="segmented-mini full-seg" id="turnTransportGroup">
+                <button class="seg-mini" data-val="tcp">TCP</button>
+                <button class="seg-mini" data-val="udp">UDP</button>
+                <button class="seg-mini" data-val="mixed">Mixed</button>
+              </div>
+            </div>
+            <div class="field-block">
+              <label>Режим обфускации RTP</label>
+              <div class="segmented-mini full-seg" id="obfsModeGroup">
+                <button class="seg-mini" data-val="audio">Audio</button>
+                <button class="seg-mini" data-val="video">Video</button>
+                <button class="seg-mini" data-val="unified">Unified</button>
+              </div>
+            </div>
+            <div class="field-block">
+              <label>DNS для VK</label>
+              <div class="segmented-mini full-seg" id="goDnsGroup">
+                <button class="seg-mini" data-val="yandex">Yandex</button>
+                <button class="seg-mini" data-val="cloudflare">Cloudflare</button>
+                <button class="seg-mini" data-val="google">Google</button>
+                <button class="seg-mini" data-val="doh-yandex">DoH</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title">Обновление приложения</div>
+          <div class="section-head">
+            <div>
+              <div style="font-size:13px;font-weight:600;" id="updateStatusText">Версия: v0.3.0</div>
+              <div class="hint" id="updateNotesText">Проверка обновлений через GitHub Releases</div>
+            </div>
+            <div class="row-actions">
+              <button id="checkUpdatesBtn" class="action-btn secondary-soft">Проверить</button>
+              <button id="installUpdateBtn" class="action-btn primary-soft hidden">Установить</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL: PROFILE EDITOR -->
+  <div id="profileModal" class="modal hidden">
+    <div class="modal-card">
+      <h3 id="modalTitle">Профиль сервера</h3>
+      <div id="roNotice" class="warn-banner hidden">
+        <span>Сервер и пароль защищены конфигом. Вы можете менять VK-хеши и cookies.</span>
+      </div>
+      <div id="serverFieldsBlock">
+        <div class="field-block">
+          <label>Название</label>
+          <input type="text" id="profName" placeholder="Например: Нидерланды #1 (NL)" />
+        </div>
+        <div class="field-block">
+          <label>Адрес сервера (IP:Порт)</label>
+          <input type="text" id="profPeer" placeholder="1.2.3.4:56000" />
+        </div>
+        <div class="field-block">
+          <label>Пароль подключения</label>
+          <input type="password" id="profPass" placeholder="Пароль от сервера" />
+        </div>
+      </div>
+      <div class="field-block">
+        <label>VK Хеши (можно добавить свои)</label>
+        <textarea id="profHashes" rows="2" placeholder="Можно оставить пустым для VK Teams"></textarea>
+      </div>
+      <div class="field-block">
+        <div class="inline-extra-head">
+          <label>Cookies VK (опционально)</label>
+          <input type="file" id="profCookiesFileInput" accept=".txt" class="hidden" />
+          <button type="button" id="profLoadCookiesTxtBtn" class="action-btn secondary-soft small-btn">Загрузить .txt</button>
+        </div>
+        <textarea id="profCookies" rows="2" placeholder="Свои cookies для звонков VK"></textarea>
+      </div>
+      <div class="modal-actions">
+        <button id="cancelProfileBtn" class="action-btn secondary-soft">Отмена</button>
+        <button id="saveProfileBtn" class="action-btn primary-soft">Сохранить</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: IMPORT -->
+  <div id="importModal" class="modal hidden">
+    <div class="modal-card">
+      <h3>Импорт конфига или подписки</h3>
+      <p class="hint">Поддерживаются: ссылки <code>https://...</code>, конфиги <code>rtptun://...</code>, <code>wdtt://...</code>, Base64-ключи и JSON.</p>
+      <div class="field-block">
+        <label>Вставьте ссылку, ключ или текст конфига</label>
+        <textarea id="importTextInput" rows="4" placeholder="rtptun://... или https://..."></textarea>
+      </div>
+      <div class="field-block">
+        <label>Или выберите файл (.txt / .json)</label>
+        <input type="file" id="importFileInput" accept=".txt,.json,.conf" class="hidden" />
+        <button type="button" id="pickFileBtn" class="action-btn secondary-soft file-picker-btn">
+          <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+          <span id="pickFileName">Выбрать файл (.txt / .json)</span>
+        </button>
+      </div>
+      <div class="modal-actions">
+        <button id="cancelImportBtn" class="action-btn secondary-soft">Отмена</button>
+        <button id="confirmImportBtn" class="action-btn primary-soft">Импортировать</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="toast-container"></div>
+  <script src="app.js"></script>
+</body>
+</html>

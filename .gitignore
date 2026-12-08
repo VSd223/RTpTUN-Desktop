@@ -1,0 +1,15 @@
+# Rust / Tauri build artifacts
+src-tauri/target/
+src-tauri/gen/
+
+# Compiled binaries & drivers (distributed via Releases)
+src-tauri/binaries/*.exe
+src-tauri/binaries/*.dll
+go_core/*.exe
+go_core/wg-turn.conf
+
+# User data & logs
+*.log
+config.json
+.DS_Store
+Thumbs.db

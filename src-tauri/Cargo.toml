@@ -1,0 +1,17 @@
+[package]
+name = "rtptun-desktop"
+version = "0.3.0"
+description = "RTpTUN Desktop Client (Tauri + Go Core)"
+authors = ["RTpTUN"]
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+sha2 = "0.10"
+url = "2"
