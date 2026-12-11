@@ -1,6 +1,6 @@
-# RTpTUN Desktop (Windows 10 / 11)
+# RTpTUN Desktop (Windows 32-bit & 64-bit)
 
-Десктоп-клиент для **RTpTUN** на базе **Tauri 2 (Rust)** и **Go (`go_core`)** с поддержкой полноценного системного **TUN-режима (Wintun)** и **SOCKS5-прокси**.
+Десктоп-клиент для **RTpTUN** на базе **Tauri 2 (Rust)** и **Go (`go_core`)** с поддержкой полноценного системного **TUN-режима (Wintun)** и **SOCKS5-прокси** для **Windows x64 (64-бит)** и **Windows x86 (32-бит)**.
 
 ## Возможности
 - **TUN-режим (весь трафик ПК):** виртуальный сетевой адаптер `RTpTUN` через Wintun с автоматической маршрутизацией и привязкой исходящих сокетов ядра к физическому интерфейсу (`IP_UNICAST_IF`).
@@ -14,17 +14,24 @@
 - **Кастомизация:** темы (**Тёмная**, **AMOLED**, **Светлая**), 6 цветовых палитр, управление анимациями.
 - **Автообновление:** проверка и установка новых версий через GitHub Releases.
 
-## Сборка из исходников (Windows)
-Требуются **Go 1.24+**, **Rust** (`cargo`) и **Node.js** (для `tauri-cli`).
+## Сборка из исходников (Windows x64 и x86)
+Требуются **Go 1.24+**, **Rust** (`cargo` с целями `x86_64-pc-windows-msvc` и `i686-pc-windows-msvc`) и **Node.js** (для `tauri-cli`).
 
-1. Собрать Go-ядро:
+Для автоматической сборки установщиков (`-setup.exe`) и portable-архивов (`-portable.zip`) сразу под 64-бит и 32-бит:
+```powershell
+.\build-all.ps1
+```
+
+Либо вручную для одной архитектуры:
+1. Собрать Go-ядро (`amd64` для x64 или `386` для 32-бит x86):
    ```powershell
    cd go_core
+   $env:GOOS="windows"; $env:GOARCH="amd64"
    go build -ldflags="-s -w" -o ..\src-tauri\binaries\rtptun-core-x86_64-pc-windows-msvc.exe .
    ```
-2. Положить `wintun.dll` (`amd64`) в `src-tauri\binaries\wintun.dll`.
-3. Собрать приложение и установщик (`.exe` / `.msi`):
+2. Положить соответствующий `wintun.dll` (`amd64` или `x86`) в `src-tauri\binaries\wintun.dll`.
+3. Собрать приложение и установщик:
    ```powershell
    cd ..\src-tauri
-   npx @tauri-apps/cli@2 build
+   npx @tauri-apps/cli@2 build --target x86_64-pc-windows-msvc --bundles nsis
    ```

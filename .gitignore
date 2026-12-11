@@ -1,6 +1,7 @@
 # Rust / Tauri build artifacts
 src-tauri/target/
 src-tauri/gen/
+dist/
 
 # Compiled binaries & drivers (distributed via Releases)
 src-tauri/binaries/*.exe

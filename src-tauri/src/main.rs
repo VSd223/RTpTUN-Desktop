@@ -165,6 +165,25 @@ fn is_process_elevated() -> bool {
     true
 }
 
+fn core_binary_triple_name() -> &'static str {
+    #[cfg(target_arch = "x86")]
+    {
+        "rtptun-core-i686-pc-windows-msvc.exe"
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        "rtptun-core-x86_64-pc-windows-msvc.exe"
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        "rtptun-core-aarch64-pc-windows-msvc.exe"
+    }
+    #[cfg(not(any(target_arch = "x86", target_arch = "x86_64", target_arch = "aarch64")))]
+    {
+        "rtptun-core.exe"
+    }
+}
+
 fn find_core_binary() -> Result<PathBuf, String> {
     let exe_dir = std::env::current_exe()
         .map_err(|e| format!("Не удалось определить путь к exe: {e}"))?
@@ -172,13 +191,14 @@ fn find_core_binary() -> Result<PathBuf, String> {
         .ok_or_else(|| "Не найден каталог exe".to_string())?
         .to_path_buf();
 
+    let triple_name = core_binary_triple_name();
     let candidates = [
         exe_dir.join("rtptun-core.exe"),
-        exe_dir.join("rtptun-core-x86_64-pc-windows-msvc.exe"),
-        exe_dir.join("binaries").join("rtptun-core-x86_64-pc-windows-msvc.exe"),
+        exe_dir.join(triple_name),
+        exe_dir.join("binaries").join(triple_name),
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("binaries")
-            .join("rtptun-core-x86_64-pc-windows-msvc.exe"),
+            .join(triple_name),
     ];
 
     for c in candidates {
@@ -398,14 +418,38 @@ async fn check_for_updates() -> Result<UpdateInfo, String> {
             .collect::<String>();
 
         let mut download_url = String::new();
+        let mut fallback_url = String::new();
         if let Some(assets) = val.get("assets").and_then(|a| a.as_array()) {
             for a in assets {
                 let name = a.get("name").and_then(|n| n.as_str()).unwrap_or("");
+                let lower = name.to_ascii_lowercase();
                 let dl = a.get("browser_download_url").and_then(|u| u.as_str()).unwrap_or("");
-                if name.ends_with("-setup.exe") || (name.ends_with(".exe") && download_url.is_empty()) {
+                if dl.is_empty() || !lower.ends_with(".exe") {
+                    continue;
+                }
+                let is_setup = lower.ends_with("-setup.exe");
+                let matches_arch = if cfg!(target_arch = "x86") {
+                    (lower.contains("_x86") || lower.contains("-x86") || lower.contains("i686") || lower.contains("32bit"))
+                        && !lower.contains("x86_64")
+                } else if cfg!(target_arch = "aarch64") {
+                    lower.contains("arm64") || lower.contains("aarch64")
+                } else {
+                    lower.contains("x64") || lower.contains("x86_64") || lower.contains("64bit")
+                };
+
+                if matches_arch && is_setup {
                     download_url = dl.to_string();
+                    break;
+                }
+                if is_setup && fallback_url.is_empty() {
+                    fallback_url = dl.to_string();
+                } else if fallback_url.is_empty() {
+                    fallback_url = dl.to_string();
                 }
             }
+        }
+        if download_url.is_empty() {
+            download_url = fallback_url;
         }
 
         let has_update = parse_semver_tuple(&tag) > parse_semver_tuple(&current);
