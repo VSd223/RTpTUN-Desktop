@@ -107,5 +107,30 @@ try {
     Pop-Location
 }
 
+Write-Host "[4/4] Building Universal Setup (x64 + x86 auto-detect)..." -ForegroundColor Yellow
+$Makensis = Get-Command makensis.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+if (-not $Makensis) {
+    $LocalNsis = Join-Path $env:LOCALAPPDATA "tauri\NSIS-3.13\makensis.exe"
+    if (Test-Path $LocalNsis) { $Makensis = $LocalNsis }
+}
+if ($Makensis) {
+    $X64Setup = Join-Path $DistDir "RTpTUN.Desktop_${Version}_x64-setup.exe"
+    $X86Setup = Join-Path $DistDir "RTpTUN.Desktop_${Version}_x86-setup.exe"
+    $UniversalOut = Join-Path $DistDir "RTpTUN.Desktop_${Version}_universal-setup.exe"
+    $IconFile = Join-Path $TauriDir "icons\icon.ico"
+    $NsiScript = Join-Path $Root "universal-setup.nsi"
+    & $Makensis `
+        "/DVERSION=$Version" `
+        "/DOUT_FILE=$UniversalOut" `
+        "/DICON_FILE=$IconFile" `
+        "/DX64_SETUP=$X64Setup" `
+        "/DX86_SETUP=$X86Setup" `
+        $NsiScript
+    if ($LASTEXITCODE -ne 0) { throw "Universal NSIS build failed" }
+    Write-Host "  -> $UniversalOut" -ForegroundColor Green
+} else {
+    Write-Warning "makensis.exe not found, skipping universal setup"
+}
+
 Write-Host "=== Done! Artifacts in $DistDir ===" -ForegroundColor Cyan
 Get-ChildItem $DistDir | Select-Object Name, Length
