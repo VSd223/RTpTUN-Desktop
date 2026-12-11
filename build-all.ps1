@@ -75,7 +75,8 @@ try {
         $nsisDir = Join-Path $TauriDir "target\$rustTarget\release\bundle\nsis"
         $setupExe = Get-ChildItem $nsisDir -Filter "*-setup.exe" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
         if ($setupExe) {
-            $outSetup = Join-Path $DistDir "RTpTUN.Desktop_${Version}_${arch}-setup.exe"
+            $setupArchTag = if ($arch -eq "x86") { "win32-x86" } else { $arch }
+            $outSetup = Join-Path $DistDir "RTpTUN.Desktop_${Version}_${setupArchTag}-setup.exe"
             Copy-Item $setupExe.FullName $outSetup -Force
             Write-Host "  -> $outSetup" -ForegroundColor Green
         }
@@ -115,7 +116,7 @@ if (-not $Makensis) {
 }
 if ($Makensis) {
     $X64Setup = Join-Path $DistDir "RTpTUN.Desktop_${Version}_x64-setup.exe"
-    $X86Setup = Join-Path $DistDir "RTpTUN.Desktop_${Version}_x86-setup.exe"
+    $X86Setup = Join-Path $DistDir "RTpTUN.Desktop_${Version}_win32-x86-setup.exe"
     $UniversalOut = Join-Path $DistDir "RTpTUN.Desktop_${Version}_universal-setup.exe"
     $IconFile = Join-Path $TauriDir "icons\icon.ico"
     $NsiScript = Join-Path $Root "universal-setup.nsi"
