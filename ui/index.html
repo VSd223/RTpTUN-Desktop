@@ -7,42 +7,67 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <div class="app-shell">
-    <!-- SIDEBAR -->
-    <aside class="sidebar">
-      <div class="brand">
-        <div class="brand-badge">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-            <path d="M12 2L4 5.5v6c0 5 3.4 9.5 8 10.7 4.6-1.2 8-5.7 8-10.7v-6L12 2z"/>
-          </svg>
-        </div>
-        <div>
-          <div class="brand-name">RTpTUN</div>
-          <div class="brand-sub">Desktop Client</div>
-        </div>
+  <div class="app-frame" id="appFrame">
+    <!-- CUSTOM TITLEBAR -->
+    <header class="titlebar" data-tauri-drag-region>
+      <div class="titlebar-left" data-tauri-drag-region>
+        <div class="titlebar-dot"></div>
+        <span class="titlebar-title" data-tauri-drag-region>RTpTUN Desktop</span>
       </div>
+      <div class="titlebar-controls">
+        <button id="winMinBtn" class="win-btn" title="Свернуть">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        </button>
+        <button id="winMaxBtn" class="win-btn" title="Развернуть">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>
+        </button>
+        <button id="winCloseBtn" class="win-btn close" title="Закрыть">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="app-shell" id="appShell">
+      <!-- SIDEBAR -->
+      <aside class="sidebar">
+        <div class="brand-row">
+          <div class="brand">
+            <div class="brand-badge">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <path d="M12 2L4 5.5v6c0 5 3.4 9.5 8 10.7 4.6-1.2 8-5.7 8-10.7v-6L12 2z"/>
+              </svg>
+            </div>
+            <div class="brand-text">
+              <div class="brand-name">RTpTUN</div>
+              <div class="brand-sub">Desktop Client</div>
+            </div>
+          </div>
+          <button id="sidebarToggleBtn" class="sidebar-toggle" title="Свернуть панель (Ctrl+B)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="15 18 9 12 15 6"/></svg>
+          </button>
+        </div>
 
       <nav class="nav">
-        <button class="nav-btn active" data-tab="connect">
+        <button class="nav-btn active" data-tab="connect" title="Главная (1)">
           <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3z"/>
           </svg>
           <span>Главная</span>
         </button>
-        <button class="nav-btn" data-tab="profiles">
+        <button class="nav-btn" data-tab="profiles" title="Серверы (2)">
           <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/>
             <line x1="6" y1="6.5" x2="6.01" y2="6.5"/><line x1="6" y1="17.5" x2="6.01" y2="17.5"/>
           </svg>
           <span>Серверы</span>
         </button>
-        <button class="nav-btn" data-tab="logs">
+        <button class="nav-btn" data-tab="logs" title="Логи (3)">
           <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>
           </svg>
           <span>Логи</span>
         </button>
-        <button class="nav-btn" data-tab="settings">
+        <button class="nav-btn" data-tab="settings" title="Настройки (4)">
           <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="12" cy="12" r="3"/>
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
@@ -56,7 +81,7 @@
           <span class="dot"></span>
           <span id="sidebarStatusText">Отключено</span>
         </div>
-        <div class="version-label">v0.3.3 • Windows</div>
+        <div class="version-label">v0.3.4 • Windows</div>
       </div>
     </aside>
 
@@ -65,6 +90,13 @@
       <!-- TAB: ГЛАВНАЯ -->
       <section class="tab active" id="tab-connect">
         <div class="top-mode-bar">
+          <button id="pingBtn" class="ping-chip" disabled title="Пинг доступен при подключённом VPN (P)">
+            <span class="ping-dot"></span>
+            <svg class="mini-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+            </svg>
+            <span id="pingLabel">Пинг</span>
+          </button>
           <div class="mode-pills" id="connModeGroup">
             <button class="mode-pill" data-conn="wintun-wg">TUN · WG</button>
             <button class="mode-pill" data-conn="wintun-raw">TUN · RAW</button>
@@ -114,7 +146,9 @@
 
           <div class="power-wrap">
             <div class="power-halo" id="powerHalo"></div>
-            <button id="powerBtn" class="power-circle disconnected" title="Подключить / Отключить">
+            <div class="power-wave" aria-hidden="true"></div>
+            <div class="power-ring" aria-hidden="true"></div>
+            <button id="powerBtn" class="power-circle disconnected" title="Подключить / Отключить (Пробел)">
               <svg class="shield-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
                 <path d="M12 2.5L4.5 5.5v6.2c0 4.9 3.2 9.4 7.5 10.8 4.3-1.4 7.5-5.9 7.5-10.8V5.5L12 2.5z"/>
               </svg>
@@ -329,7 +363,7 @@
           <div class="card-title">Обновление приложения</div>
           <div class="section-head">
             <div>
-              <div style="font-size:13px;font-weight:600;" id="updateStatusText">Версия: v0.3.3</div>
+              <div style="font-size:13px;font-weight:600;" id="updateStatusText">Версия: v0.3.4</div>
               <div class="hint" id="updateNotesText">Проверка обновлений через GitHub Releases</div>
             </div>
             <div class="row-actions">
@@ -338,12 +372,25 @@
             </div>
           </div>
         </div>
+
+        <div class="card">
+          <div class="card-title">Управление с клавиатуры</div>
+          <div class="shortcuts-grid">
+            <div class="shortcut-item"><span>Вкладки</span><span class="kbd-group"><kbd class="kbd">1</kbd>–<kbd class="kbd">4</kbd></span></div>
+            <div class="shortcut-item"><span>Подключить / Отключить</span><kbd class="kbd">Space</kbd></div>
+            <div class="shortcut-item"><span>Навигация по серверам</span><span class="kbd-group"><kbd class="kbd">↑</kbd> <kbd class="kbd">↓</kbd></span></div>
+            <div class="shortcut-item"><span>Выбрать сервер</span><kbd class="kbd">Enter</kbd></div>
+            <div class="shortcut-item"><span>Закрыть окно / меню</span><kbd class="kbd">Esc</kbd></div>
+            <div class="shortcut-item"><span>Добавить / Импорт</span><span class="kbd-group"><kbd class="kbd">Ctrl+N</kbd> <kbd class="kbd">Ctrl+I</kbd></span></div>
+          </div>
+        </div>
       </section>
     </main>
+    </div>
   </div>
 
   <!-- MODAL: PROFILE EDITOR -->
-  <div id="profileModal" class="modal hidden">
+  <div id="profileModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
     <div class="modal-card">
       <h3 id="modalTitle">Профиль сервера</h3>
       <div id="roNotice" class="warn-banner hidden">
@@ -376,14 +423,14 @@
         <textarea id="profCookies" rows="2" placeholder="Свои cookies для звонков VK"></textarea>
       </div>
       <div class="modal-actions">
-        <button id="cancelProfileBtn" class="action-btn secondary-soft">Отмена</button>
-        <button id="saveProfileBtn" class="action-btn primary-soft">Сохранить</button>
+        <button id="cancelProfileBtn" class="action-btn secondary-soft">Отмена <kbd class="kbd kbd-inline">Esc</kbd></button>
+        <button id="saveProfileBtn" class="action-btn primary-soft">Сохранить <kbd class="kbd kbd-inline">Enter</kbd></button>
       </div>
     </div>
   </div>
 
   <!-- MODAL: IMPORT -->
-  <div id="importModal" class="modal hidden">
+  <div id="importModal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-card">
       <h3>Импорт конфига или подписки</h3>
       <p class="hint">Поддерживаются: ссылки <code>https://...</code>, конфиги <code>rtptun://...</code>, <code>wdtt://...</code>, Base64-ключи и JSON.</p>
@@ -400,10 +447,29 @@
         </button>
       </div>
       <div class="modal-actions">
-        <button id="cancelImportBtn" class="action-btn secondary-soft">Отмена</button>
-        <button id="confirmImportBtn" class="action-btn primary-soft">Импортировать</button>
+        <button id="cancelImportBtn" class="action-btn secondary-soft">Отмена <kbd class="kbd kbd-inline">Esc</kbd></button>
+        <button id="confirmImportBtn" class="action-btn primary-soft">Импортировать <kbd class="kbd kbd-inline">Ctrl+Enter</kbd></button>
       </div>
     </div>
+  </div>
+
+  <div id="updateBanner" class="update-banner hidden" role="status" aria-live="polite">
+    <div class="update-banner-ico">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+        <path d="M12 3v12m0 0l-4-4m4 4l4-4"/>
+        <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
+      </svg>
+    </div>
+    <div class="update-banner-body">
+      <div class="update-banner-title" id="bannerUpdateTitle">Доступно обновление</div>
+      <div class="update-banner-sub" id="bannerUpdateSub">Вышла новая версия приложения</div>
+    </div>
+    <button id="bannerUpdateBtn" class="update-banner-btn">Обновить</button>
+    <button id="bannerDismissBtn" class="update-banner-close" title="Скрыть">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+        <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+      </svg>
+    </button>
   </div>
 
   <div id="ctxMenu" class="ctx-menu hidden"></div>

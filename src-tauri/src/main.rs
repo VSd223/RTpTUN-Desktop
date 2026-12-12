@@ -544,6 +544,88 @@ async fn resolve_geoip(state: State<'_, AppState>, peer: String) -> Result<Strin
     .map_err(|e| format!("task error: {e}"))?
 }
 
+fn extract_host_from_peer(peer: &str) -> String {
+    let trimmed = peer.trim();
+    if let Some(rest) = trimmed.strip_prefix('[') {
+        if let Some((host, _)) = rest.split_once(']') {
+            return host.trim().to_string();
+        }
+    }
+    trimmed
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_string()
+}
+
+fn parse_ping_ms(output: &str) -> Option<u64> {
+    let lower = output.to_lowercase();
+    for marker in ["<1ms", "<1мс", "<1 ms", "<1 мс"] {
+        if lower.contains(marker) {
+            return Some(1);
+        }
+    }
+    for token in lower.split_whitespace() {
+        let cleaned = token.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '=');
+        if let Some((_, val_part)) = cleaned.split_once('=') {
+            let digits: String = val_part.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if !digits.is_empty() && (val_part.ends_with("ms") || val_part.ends_with("мс")) {
+                if let Ok(ms) = digits.parse::<u64>() {
+                    return Some(ms.max(1));
+                }
+            }
+        }
+    }
+    None
+}
+
+#[tauri::command]
+async fn ping_server(peer: String) -> Result<u64, String> {
+    let peer_clean = peer.trim().to_string();
+    let host = extract_host_from_peer(&peer_clean);
+    if host.is_empty() {
+        return Err("Адрес сервера не указан".into());
+    }
+
+    tauri::async_runtime::spawn_blocking(move || {
+        use std::net::{TcpStream, ToSocketAddrs};
+        use std::time::{Duration, Instant};
+
+        #[cfg(target_os = "windows")]
+        {
+            let start = Instant::now();
+            let mut cmd = Command::new("ping.exe");
+            cmd.args(["-n", "1", "-w", "2500", &host]);
+            cmd.creation_flags(CREATE_NO_WINDOW);
+            if let Ok(out) = cmd.output() {
+                if out.status.success() {
+                    let stdout = String::from_utf8_lossy(&out.stdout);
+                    if let Some(ms) = parse_ping_ms(&stdout) {
+                        return Ok(ms);
+                    }
+                    return Ok((start.elapsed().as_millis() as u64).max(1));
+                }
+            }
+        }
+
+        if peer_clean.contains(':') {
+            if let Ok(addrs) = peer_clean.to_socket_addrs() {
+                for addr in addrs {
+                    let start = Instant::now();
+                    if TcpStream::connect_timeout(&addr, Duration::from_millis(2500)).is_ok() {
+                        return Ok((start.elapsed().as_millis() as u64).max(1));
+                    }
+                }
+            }
+        }
+
+        Err("Сервер не отвечает".into())
+    })
+    .await
+    .map_err(|e| format!("task error: {e}"))?
+}
+
 #[tauri::command]
 fn get_status(state: State<AppState>) -> TunnelStatus {
     let st = state
@@ -868,6 +950,7 @@ fn main() {
             read_clipboard,
             open_logs_dir,
             resolve_geoip,
+            ping_server,
             check_for_updates,
             download_and_run_update,
             get_status,

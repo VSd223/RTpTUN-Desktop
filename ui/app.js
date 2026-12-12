@@ -86,6 +86,83 @@ function formatBytesPerSec(bps) {
   return `${(bps / (1024 * 1024)).toFixed(2)} MB/s`;
 }
 
+const pingCache = new Map();
+let pingChecking = false;
+
+function formatPingMs(ms) {
+  if (ms >= 1000) return `${(ms / 1000).toFixed(2)} с`;
+  return `${ms} мс`;
+}
+
+function updatePingChipUI(profileId) {
+  const btn = $("pingBtn");
+  const label = $("pingLabel");
+  if (!btn || !label) return;
+  const isConnected = tunnelState === "connected";
+  btn.disabled = !isConnected;
+  btn.title = isConnected
+    ? "Проверить пинг до сервера (P)"
+    : "Пинг доступен только при включённом VPN";
+  btn.classList.remove("is-checking", "ping-ok", "ping-mid", "ping-err", "ping-pop");
+  if (!isConnected || !profileId || !pingCache.has(profileId)) {
+    label.textContent = "Пинг";
+    return;
+  }
+  const val = pingCache.get(profileId);
+  if (val === null) {
+    label.textContent = "Таймаут";
+    btn.classList.add("ping-err");
+  } else {
+    label.textContent = formatPingMs(val);
+    btn.classList.add(val < 120 ? "ping-ok" : val < 280 ? "ping-mid" : "ping-err");
+  }
+}
+
+async function pingProfile(p, fromChip = false) {
+  if (tunnelState !== "connected") {
+    showToast("Пинг доступен только при включённом VPN", true);
+    return;
+  }
+  if (!p || !p.peer) {
+    showToast("Сначала выберите сервер", true);
+    return;
+  }
+  if (pingChecking) return;
+  pingChecking = true;
+
+  const btn = $("pingBtn");
+  const label = $("pingLabel");
+  if (fromChip || p.id === config?.active_profile_id) {
+    btn.classList.remove("ping-ok", "ping-mid", "ping-err", "ping-pop");
+    btn.classList.add("is-checking");
+    label.textContent = "Пинг...";
+  }
+
+  try {
+    const ms = await invoke("ping_server", { peer: p.peer });
+    pingCache.set(p.id, ms);
+    if (p.id === config?.active_profile_id) {
+      updatePingChipUI(p.id);
+      void btn.offsetWidth;
+      btn.classList.add("ping-pop");
+    }
+    if (!fromChip) {
+      showToast(`${p.name || "Сервер"}: ${formatPingMs(ms)}`);
+    }
+  } catch (err) {
+    pingCache.set(p.id, null);
+    if (p.id === config?.active_profile_id) {
+      updatePingChipUI(p.id);
+      void btn.offsetWidth;
+      btn.classList.add("ping-pop");
+    }
+    showToast(`${p.name || "Сервер"}: ${err}`, true);
+  } finally {
+    pingChecking = false;
+    renderProfiles();
+  }
+}
+
 const geoPending = new Set();
 const geoQueue = [];
 let geoRunning = false;
@@ -142,7 +219,8 @@ function applyThemeAndPalette() {
   if (!config) return;
   const theme = config.theme_mode || "dark";
   const palette = config.accent_palette || "indigo";
-  document.body.className = `theme-${theme} palette-${palette}${config.animations_enabled === false ? " no-anim" : ""}`;
+  const collapsed = localStorage.getItem("sidebar_collapsed") === "1";
+  document.body.className = `theme-${theme} palette-${palette}${config.animations_enabled === false ? " no-anim" : ""}${collapsed ? " sidebar-collapsed" : ""}`;
 
   document.querySelectorAll("#themeModeGroup .seg-mini").forEach((b) => {
     b.classList.toggle("active", b.dataset.theme === theme);
@@ -421,6 +499,7 @@ function updateStatusUI(state, adminFlag) {
   btn.className = `power-circle ${state}`;
   if (getCooldownRemainingSec() > 0) btn.classList.add("cooldown");
   wrap.classList.toggle("is-connected", state === "connected");
+  wrap.classList.toggle("is-connecting", state === "connecting");
   $("activeServerCheck").classList.toggle("hidden", state !== "connected");
 
   if (state === "connected") {
@@ -457,6 +536,7 @@ function updateStatusUI(state, adminFlag) {
     badge.classList.remove("ok");
   }
   renderConnMode();
+  if (!pingChecking) updatePingChipUI(config?.active_profile_id);
 }
 
 function renderConnMode() {
@@ -635,13 +715,23 @@ async function selectProfile(p) {
 
 let manualGroupCollapsed = false;
 
-function buildServerRow(p) {
+function buildServerRow(p, idx = 0) {
   const isActive = p.id === config.active_profile_id;
   const row = document.createElement("div");
   row.className = `server-row ${isActive ? "active" : ""}`;
+  row.tabIndex = 0;
+  row.setAttribute("role", "button");
+  row.style.setProperty("--row-i", String(Math.min(idx, 12)));
   const code = getProfileCountryCode(p);
   const authTag = (p.vk_auth_mode || config.vk_auth_mode || "teams").toUpperCase();
   const lockTag = p.is_read_only ? `<span class="tag-lock">${SVG_LOCK}</span>` : "";
+  const cachedPing = pingCache.has(p.id) ? pingCache.get(p.id) : undefined;
+  const pingMeta =
+    cachedPing === undefined
+      ? ""
+      : cachedPing === null
+      ? ` · <span style="color:var(--red)">таймаут</span>`
+      : ` · <span style="color:${cachedPing < 120 ? "var(--ok)" : cachedPing < 280 ? "var(--amber)" : "var(--red)"}">${formatPingMs(cachedPing)}</span>`;
 
   row.innerHTML = `
     <div class="server-left">
@@ -649,8 +739,8 @@ function buildServerRow(p) {
       <div class="server-info">
         <div class="server-title">${p.name || "Без названия"}</div>
         <div class="server-tags">
-          <span class="tag-proto">RTpTUN</span>
-          <span class="tag-auth">· ${authTag} · ${p.workers || config.workers} ПОТОКОВ</span>
+          <span class="tag-pill">${authTag}</span>
+          <span class="tag-auth">${p.workers || config.workers} потоков${pingMeta}</span>
           ${lockTag}
         </div>
       </div>
@@ -665,6 +755,13 @@ function buildServerRow(p) {
     if (e.target.closest(".dots-btn")) return;
     selectProfile(p);
   };
+  row.onkeydown = (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      if (e.target.closest(".dots-btn")) return;
+      e.preventDefault();
+      selectProfile(p);
+    }
+  };
   const menuBtn = row.querySelector(".menu-btn");
   menuBtn.onclick = (e) => {
     e.stopPropagation();
@@ -672,6 +769,10 @@ function buildServerRow(p) {
       {
         label: "Выбрать сервер",
         action: () => selectProfile(p),
+      },
+      {
+        label: "Проверить пинг",
+        action: () => pingProfile(p, false),
       },
       {
         label: p.is_read_only ? "Хеши и cookies" : "Редактировать",
@@ -800,8 +901,8 @@ function buildGroupCard(sub, list) {
 
   header.appendChild(titleRow);
   header.appendChild(groupMeta);
-  header.onclick = (e) => {
-    if (e.target.closest(".dots-btn")) return;
+  header.tabIndex = 0;
+  const toggleCollapse = () => {
     if (isSub) {
       sub.collapsed = !sub.collapsed;
       persistConfig();
@@ -809,6 +910,17 @@ function buildGroupCard(sub, list) {
       manualGroupCollapsed = !manualGroupCollapsed;
     }
     renderProfiles();
+  };
+  header.onclick = (e) => {
+    if (e.target.closest(".dots-btn")) return;
+    toggleCollapse();
+  };
+  header.onkeydown = (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      if (e.target.closest(".dots-btn")) return;
+      e.preventDefault();
+      toggleCollapse();
+    }
   };
   card.appendChild(header);
 
@@ -821,7 +933,7 @@ function buildGroupCard(sub, list) {
     }
     const listEl = document.createElement("div");
     listEl.className = "servers-list";
-    list.forEach((p) => listEl.appendChild(buildServerRow(p)));
+    list.forEach((p, idx) => listEl.appendChild(buildServerRow(p, idx)));
     card.appendChild(listEl);
   }
 
@@ -833,6 +945,7 @@ function renderProfiles() {
   const activeCode = active ? getProfileCountryCode(active) : "RT";
   $("activeServerFlag").innerHTML = flagSvg(activeCode);
   $("activeServerName").textContent = active ? active.name : "Сервер не выбран";
+  if (!pingChecking) updatePingChipUI(active?.id);
 
   const containers = [$("homeGroupsContainer"), $("profilesGroupsContainer")];
   containers.forEach((c) => {
@@ -862,6 +975,49 @@ function renderProfiles() {
   });
 }
 
+let lastFocusedBeforeModal = null;
+
+function isModalOpen(modalEl) {
+  return modalEl && !modalEl.classList.contains("hidden") && !modalEl.classList.contains("closing");
+}
+
+function openModal(modalEl, focusEl = null) {
+  if (!modalEl) return;
+  lastFocusedBeforeModal = document.activeElement;
+  modalEl.classList.remove("closing", "hidden");
+  if (focusEl) {
+    requestAnimationFrame(() => focusEl.focus());
+  }
+}
+
+function closeModal(modalEl) {
+  if (!modalEl || modalEl.classList.contains("hidden") || modalEl.classList.contains("closing")) return;
+  const finish = () => {
+    modalEl.classList.add("hidden");
+    modalEl.classList.remove("closing");
+    if (lastFocusedBeforeModal && typeof lastFocusedBeforeModal.focus === "function" && document.contains(lastFocusedBeforeModal)) {
+      lastFocusedBeforeModal.focus();
+    }
+    lastFocusedBeforeModal = null;
+  };
+  if (config?.animations_enabled === false) {
+    finish();
+    return;
+  }
+  modalEl.classList.add("closing");
+  setTimeout(finish, 150);
+}
+
+function switchTab(tabName) {
+  const targetBtn = document.querySelector(`.nav-btn[data-tab="${tabName}"]`);
+  const targetTab = $(`tab-${tabName}`);
+  if (!targetBtn || !targetTab) return;
+  document.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("active"));
+  document.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
+  targetBtn.classList.add("active");
+  targetTab.classList.add("active");
+}
+
 function openProfileModal(profile = null) {
   editingProfileId = profile ? profile.id : null;
   const isRO = !!profile?.is_read_only;
@@ -878,7 +1034,7 @@ function openProfileModal(profile = null) {
   $("profPass").value = profile?.password || "";
   $("profHashes").value = profile?.vk_hashes || "";
   $("profCookies").value = profile?.vk_cookies || "";
-  $("profileModal").classList.remove("hidden");
+  openModal($("profileModal"), isRO ? $("profHashes") : $("profName"));
 }
 
 async function runImport(rawText, targetSubId = null) {
@@ -958,6 +1114,52 @@ function renderAll() {
 
 let pendingUpdateUrl = "";
 
+function showUpdateBanner(info) {
+  const banner = $("updateBanner");
+  if (!banner) return;
+  $("bannerUpdateTitle").textContent = `Доступна новая версия v${info.latest_version}`;
+  $("bannerUpdateSub").textContent = info.notes
+    ? info.notes.split(/\r?\n/)[0].slice(0, 80)
+    : `Текущая версия: v${info.current_version}`;
+  banner.classList.remove("closing", "hidden");
+}
+
+function hideUpdateBanner() {
+  const banner = $("updateBanner");
+  if (!banner || banner.classList.contains("hidden") || banner.classList.contains("closing")) return;
+  if (config?.animations_enabled === false) {
+    banner.classList.add("hidden");
+    return;
+  }
+  banner.classList.add("closing");
+  setTimeout(() => {
+    banner.classList.add("hidden");
+    banner.classList.remove("closing");
+  }, 200);
+}
+
+async function triggerUpdateInstall() {
+  if (!pendingUpdateUrl) return;
+  const setBtnState = (disabled, text) => {
+    if ($("installUpdateBtn")) {
+      $("installUpdateBtn").disabled = disabled;
+      $("installUpdateBtn").textContent = text;
+    }
+    if ($("bannerUpdateBtn")) {
+      $("bannerUpdateBtn").disabled = disabled;
+      $("bannerUpdateBtn").textContent = text;
+    }
+  };
+  setBtnState(true, "Загрузка...");
+  try {
+    await invoke("download_and_run_update", { url: pendingUpdateUrl });
+  } catch (e) {
+    showToast(String(e), true);
+    setBtnState(false, "Обновить");
+    if ($("installUpdateBtn")) $("installUpdateBtn").textContent = "Установить";
+  }
+}
+
 async function runUpdateCheck(silent = true) {
   try {
     const info = await invoke("check_for_updates");
@@ -966,11 +1168,12 @@ async function runUpdateCheck(silent = true) {
       $("updateStatusText").textContent = `Доступно обновление: v${info.latest_version} (текущая v${info.current_version})`;
       $("updateNotesText").textContent = info.notes || "Нажмите «Установить» для загрузки.";
       $("installUpdateBtn").classList.remove("hidden");
-      showToast(`Доступно обновление v${info.latest_version}`);
+      showUpdateBanner(info);
     } else {
       pendingUpdateUrl = "";
       $("updateStatusText").textContent = `Установлена актуальная версия v${info.current_version}`;
       $("installUpdateBtn").classList.add("hidden");
+      hideUpdateBanner();
       if (!silent) showToast("Установлена последняя версия");
     }
   } catch (e) {
@@ -988,12 +1191,7 @@ async function init() {
   await listen("core-status", (e) => updateStatusUI(e.payload));
 
   document.querySelectorAll(".nav-btn").forEach((btn) => {
-    btn.onclick = () => {
-      document.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("active"));
-      document.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
-      btn.classList.add("active");
-      $(`tab-${btn.dataset.tab}`).classList.add("active");
-    };
+    btn.onclick = () => switchTab(btn.dataset.tab);
   });
 
   document.querySelectorAll("#connModeGroup .mode-pill").forEach((btn) => {
@@ -1164,14 +1362,17 @@ async function init() {
     $("importTextInput").value = "";
     $("importFileInput").value = "";
     $("pickFileName").textContent = "Выбрать файл (.txt / .json)";
-    $("importModal").classList.remove("hidden");
+    openModal($("importModal"), $("importTextInput"));
   };
   $("homeLinkBtn").onclick = openImportModal;
   $("linkImportBtn").onclick = openImportModal;
 
   $("pickFileBtn").onclick = () => $("importFileInput").click();
 
-  $("cancelProfileBtn").onclick = () => $("profileModal").classList.add("hidden");
+  $("cancelProfileBtn").onclick = () => closeModal($("profileModal"));
+  $("profileModal").addEventListener("click", (e) => {
+    if (e.target === $("profileModal")) closeModal($("profileModal"));
+  });
   $("saveProfileBtn").onclick = () => {
     const existing = editingProfileId
       ? config.profiles.find((p) => p.id === editingProfileId)
@@ -1217,12 +1418,15 @@ async function init() {
         config.active_profile_id = id;
       }
     }
-    $("profileModal").classList.add("hidden");
+    closeModal($("profileModal"));
     persistConfig();
     renderAll();
   };
 
-  $("cancelImportBtn").onclick = () => $("importModal").classList.add("hidden");
+  $("cancelImportBtn").onclick = () => closeModal($("importModal"));
+  $("importModal").addEventListener("click", (e) => {
+    if (e.target === $("importModal")) closeModal($("importModal"));
+  });
   $("importFileInput").onchange = async (e) => {
     const file = e.target.files?.[0];
     if (file) {
@@ -1234,7 +1438,7 @@ async function init() {
     const text = $("importTextInput").value.trim();
     if (!text) return;
     const count = await runImport(text);
-    if (count > 0) $("importModal").classList.add("hidden");
+    if (count > 0) closeModal($("importModal"));
   };
 
   $("openLogsDirBtn").onclick = async () => {
@@ -1254,19 +1458,164 @@ async function init() {
     renderLogsView();
   };
 
-  $("checkUpdatesBtn").onclick = () => runUpdateCheck(false);
-  $("installUpdateBtn").onclick = async () => {
-    if (!pendingUpdateUrl) return;
-    $("installUpdateBtn").disabled = true;
-    $("installUpdateBtn").textContent = "Загрузка...";
-    try {
-      await invoke("download_and_run_update", { url: pendingUpdateUrl });
-    } catch (e) {
-      showToast(String(e), true);
-      $("installUpdateBtn").disabled = false;
-      $("installUpdateBtn").textContent = "Установить";
-    }
+  const appWin = window.__TAURI__?.window?.getCurrentWindow?.();
+  if (appWin) {
+    const syncMaxState = async () => {
+      try {
+        const maxed = await appWin.isMaximized();
+        $("appFrame")?.classList.toggle("is-maximized", !!maxed);
+      } catch {}
+    };
+    $("winMinBtn").onclick = () => appWin.minimize();
+    $("winMaxBtn").onclick = async () => {
+      await appWin.toggleMaximize();
+      syncMaxState();
+    };
+    $("winCloseBtn").onclick = () => appWin.close();
+    document.querySelector(".titlebar")?.addEventListener("dblclick", async (e) => {
+      if (e.target.closest(".win-btn")) return;
+      await appWin.toggleMaximize();
+      syncMaxState();
+    });
+    window.addEventListener("resize", syncMaxState);
+    syncMaxState();
+  }
+
+  const toggleSidebar = () => {
+    const next = !document.body.classList.contains("sidebar-collapsed");
+    document.body.classList.toggle("sidebar-collapsed", next);
+    localStorage.setItem("sidebar_collapsed", next ? "1" : "0");
   };
+  $("sidebarToggleBtn").onclick = toggleSidebar;
+
+  $("pingBtn").onclick = () => {
+    const active = config?.profiles?.find((p) => p.id === config.active_profile_id);
+    pingProfile(active, true);
+  };
+
+  $("checkUpdatesBtn").onclick = () => runUpdateCheck(false);
+  $("installUpdateBtn").onclick = triggerUpdateInstall;
+  $("bannerUpdateBtn").onclick = triggerUpdateInstall;
+  $("bannerDismissBtn").onclick = hideUpdateBanner;
+
+  document.addEventListener("keydown", (e) => {
+    const activeEl = document.activeElement;
+    const tag = activeEl?.tagName;
+    const isTyping = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+    const ctxOpen = !$("ctxMenu").classList.contains("hidden");
+    const profOpen = isModalOpen($("profileModal"));
+    const impOpen = isModalOpen($("importModal"));
+
+    if (e.key === "Escape") {
+      if (ctxOpen) {
+        e.preventDefault();
+        closeCtxMenu();
+        return;
+      }
+      if (profOpen) {
+        e.preventDefault();
+        closeModal($("profileModal"));
+        return;
+      }
+      if (impOpen) {
+        e.preventDefault();
+        closeModal($("importModal"));
+        return;
+      }
+      if (isTyping && typeof activeEl.blur === "function") {
+        activeEl.blur();
+      }
+      return;
+    }
+
+    if (profOpen) {
+      if (e.key === "Enter" && tag === "INPUT") {
+        e.preventDefault();
+        $("saveProfileBtn").click();
+      }
+      return;
+    }
+
+    if (impOpen) {
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        $("confirmImportBtn").click();
+      }
+      return;
+    }
+
+    const tabMap = { "1": "connect", "2": "profiles", "3": "logs", "4": "settings" };
+    if (tabMap[e.key] && (e.ctrlKey || e.metaKey || (!isTyping && !e.altKey))) {
+      e.preventDefault();
+      switchTab(tabMap[e.key]);
+      return;
+    }
+
+    if (e.ctrlKey || e.metaKey) {
+      const k = e.key.toLowerCase();
+      if (k === "b") {
+        e.preventDefault();
+        toggleSidebar();
+        return;
+      }
+      if (k === "n") {
+        e.preventDefault();
+        openProfileModal(null);
+        return;
+      }
+      if (k === "i") {
+        e.preventDefault();
+        openImportModal();
+        return;
+      }
+      if (k === "v" && !isTyping) {
+        const activeTab = document.querySelector(".tab.active")?.id;
+        if (activeTab === "tab-connect" || activeTab === "tab-profiles") {
+          e.preventDefault();
+          handlePasteImport();
+        }
+        return;
+      }
+    }
+
+    if (isTyping) return;
+
+    if ((e.key === "p" || e.key === "P" || e.key === "з" || e.key === "З") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      $("pingBtn")?.click();
+      return;
+    }
+
+    if (e.key === " " || e.code === "Space") {
+      const isInteractive =
+        tag === "BUTTON" ||
+        tag === "A" ||
+        activeEl?.classList?.contains("server-row") ||
+        activeEl?.classList?.contains("group-header");
+      if (!isInteractive) {
+        e.preventDefault();
+        $("powerBtn").click();
+      }
+      return;
+    }
+
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      const activeTabEl = document.querySelector(".tab.active");
+      if (!activeTabEl || (activeTabEl.id !== "tab-connect" && activeTabEl.id !== "tab-profiles")) return;
+      const rows = Array.from(activeTabEl.querySelectorAll(".server-row"));
+      if (rows.length === 0) return;
+      e.preventDefault();
+      const idx = rows.indexOf(activeEl);
+      let nextIdx = 0;
+      if (idx === -1) {
+        nextIdx = e.key === "ArrowDown" ? 0 : rows.length - 1;
+      } else {
+        nextIdx = e.key === "ArrowDown" ? (idx + 1) % rows.length : (idx - 1 + rows.length) % rows.length;
+      }
+      rows[nextIdx].focus();
+      rows[nextIdx].scrollIntoView({ block: "nearest", behavior: config?.animations_enabled === false ? "auto" : "smooth" });
+    }
+  });
 
   runUpdateCheck(true);
 }
