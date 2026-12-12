@@ -2,13 +2,11 @@
 
 Десктоп-клиент для **RTpTUN** на базе **Tauri 2 (Rust)** и **Go (`go_core`)** с поддержкой полноценного системного **TUN-режима (Wintun)** и **SOCKS5-прокси** для **Windows x64 (64-бит)** и **Windows x86 (32-бит)**.
 
-<p align="center">
-  <img src="docs/screenshots/home-connected.png" width="420" alt="Главная — Тёмная тема" />
-  <img src="docs/screenshots/collapsed-update.png" width="420" alt="Свёрнутая панель и обновление — AMOLED" />
-  <br/>
-  <img src="docs/screenshots/servers-light.png" width="420" alt="Серверы — Светлая тема" />
-  <img src="docs/screenshots/logs-pipeline.png" width="420" alt="Логи и live-пайплайн" />
-</p>
+| Главная (Dark · Indigo) | Свёрнутая панель (AMOLED · Emerald) |
+| :---: | :---: |
+| ![Главная](docs/screenshots/home-connected.png) | ![Свёрнутая панель и обновление](docs/screenshots/collapsed-update.png) |
+| **Серверы (Light · Cyan)** | **Логи и live-пайплайн (Violet)** |
+| ![Серверы](docs/screenshots/servers-light.png) | ![Логи и live-пайплайн](docs/screenshots/logs-pipeline.png) |
 
 <details>
 <summary>Ещё скриншот: Настройки, темы и горячие клавиши</summary>
